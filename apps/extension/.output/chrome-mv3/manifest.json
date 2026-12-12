@@ -1,0 +1,1 @@
+{"manifest_version":3,"name":"@monorepo/extension","version":"1.0.0","background":{"service_worker":"background.js"},"action":{"default_title":"Monorepo Extension","default_popup":"popup.html"},"content_scripts":[{"matches":[],"js":["content-scripts/content.js"]}]}
