@@ -1,5 +1,7 @@
 import { defineBackground } from "wxt/utils/define-background";
 
-export default defineBackground(() => {
+function main(): void {
   // Background service worker ready
-});
+}
+
+export default defineBackground(main) as { main: () => void };

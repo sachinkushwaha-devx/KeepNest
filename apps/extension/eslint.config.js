@@ -4,7 +4,14 @@ import tseslint from "typescript-eslint";
 
 export default tseslint.config(
   {
-    ignores: ["**/*.config.js", "**/*.config.ts", "dist/**", "node_modules/**", ".wxt/**"],
+    ignores: [
+      "**/*.config.js",
+      "**/*.config.ts",
+      "dist/**",
+      "node_modules/**",
+      ".wxt/**",
+      ".output/**",
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
