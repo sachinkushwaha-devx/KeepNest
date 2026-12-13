@@ -15,7 +15,6 @@ const syncEventSchema = new Schema({
   eventId: {
     type: String,
     required: [true, "Event ID is required"],
-    unique: true,
     trim: true,
   },
   eventType: {

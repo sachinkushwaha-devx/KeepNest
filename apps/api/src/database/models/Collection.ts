@@ -39,7 +39,6 @@ const collectionSchema = new Schema({
   parentId: {
     type: Types.ObjectId,
     ref: "Collection",
-    index: true,
     default: undefined,
   },
   isDefault: {

@@ -10,13 +10,13 @@ const integrationSchema = new Schema({
     type: Types.ObjectId,
     ref: "User",
     required: [true, "User ID is required"],
-    index: true,
   },
   platform: {
     type: String,
     required: [true, "Platform is required"],
     trim: true,
     maxlength: 50,
+    lowercase: true,
   },
   status: {
     type: String,

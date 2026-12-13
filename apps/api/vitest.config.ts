@@ -8,5 +8,7 @@ export default defineConfig({
     setupFiles: ["./src/database/__tests__/setup.ts"],
     testTimeout: 30000,
     hookTimeout: 30000,
+    maxWorkers: 1,
+    pool: "forks",
   },
 });

@@ -1,5 +1,5 @@
 import { createApp } from "./app";
-import { disconnectDatabase } from "./database/connection";
+import { connectDatabase, disconnectDatabase } from "./database/connection";
 import type { Application } from "express";
 
 const PORT = parseInt(process.env["PORT"] || "3000", 10);
@@ -8,7 +8,10 @@ let app: Application | null = null;
 let server: ReturnType<Application["listen"]> | null = null;
 
 async function startServer() {
-  app = await createApp();
+  // Connect to database before starting the HTTP server
+  await connectDatabase();
+
+  app = createApp();
 
   server = app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
