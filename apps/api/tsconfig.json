@@ -6,7 +6,8 @@
     "composite": true,
     "declarationDir": "./dist",
     "noEmit": false,
-    "types": ["node"]
+    "types": ["node"],
+    "noPropertyAccessFromIndexSignature": false
   },
   "include": ["src/**/*"],
   "exclude": ["node_modules", "dist"],

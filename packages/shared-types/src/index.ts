@@ -24,3 +24,5 @@ export interface AppConfig {
   port: number;
   databaseUrl: string;
 }
+
+export * from "./database";

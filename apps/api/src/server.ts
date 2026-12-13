@@ -1,9 +1,56 @@
 import { createApp } from "./app";
+import { disconnectDatabase } from "./database/connection";
+import type { Application } from "express";
 
 const PORT = parseInt(process.env["PORT"] || "3000", 10);
 
-const app = createApp();
+let app: Application | null = null;
+let server: ReturnType<Application["listen"]> | null = null;
 
-app.listen(PORT, () => {
-  console.log(`Server running on port ${PORT}`);
+async function startServer() {
+  app = await createApp();
+
+  server = app.listen(PORT, () => {
+    console.log(`Server running on port ${PORT}`);
+  });
+}
+
+startServer().catch((err: Error) => {
+  console.error("Failed to start server:", err.message);
+  process.exit(1);
+});
+
+// Graceful shutdown on process signals
+async function shutdown(signal: string) {
+  console.log(`[Server] Received ${signal}, shutting down gracefully...`);
+
+  if (server) {
+    server.close(() => {
+      console.log("[Server] HTTP server closed");
+    });
+  }
+
+  try {
+    await disconnectDatabase();
+    console.log("[Server] Database connection closed");
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.error("[Server] Error closing database:", message);
+  }
+
+  process.exit(0);
+}
+
+process.on("SIGTERM", () => shutdown("SIGTERM"));
+process.on("SIGINT", () => shutdown("SIGINT"));
+
+// Handle uncaught exceptions
+process.on("uncaughtException", (err: Error) => {
+  console.error("[Server] Uncaught exception:", err.message);
+  shutdown("uncaughtException").catch(() => process.exit(1));
+});
+
+process.on("unhandledRejection", (reason: unknown) => {
+  console.error("[Server] Unhandled rejection:", reason);
+  shutdown("unhandledRejection").catch(() => process.exit(1));
 });

@@ -14,3 +14,5 @@ export const baseEntitySchema = z.object({
 });
 
 export type BaseEntityInput = z.infer<typeof baseEntitySchema>;
+
+export * from "./database";
