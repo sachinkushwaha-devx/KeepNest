@@ -30,6 +30,45 @@
 - [x] Test backend health endpoint
 - [x] Verify Chrome extension production build
 
-## Remaining Tasks
+# Phase 2 — Database Finalization & Test Recovery
 
-- [ ] Waiting for user review before Phase 2
+## Status: Implemented (verification pending)
+
+## Completed
+
+- [x] Database connection infrastructure (`apps/api/src/database/connection.ts`)
+- [x] Five Mongoose models under `apps/api/src/database/models/`:
+  - [x] User
+  - [x] Collection
+  - [x] SavedItem
+  - [x] Integration
+  - [x] SyncEvent
+- [x] Model indexes implemented (unique email, user-scoped compounds, idempotency)
+- [x] Shared database types (`@monorepo/shared-types`)
+- [x] Zod validation schemas (`@monorepo/validation`)
+- [x] 41 model tests under `apps/api/src/database/__tests__/`:
+  - [x] User.test.ts (10)
+  - [x] Collection.test.ts (6)
+  - [x] SavedItem.test.ts (10)
+  - [x] Integration.test.ts (7)
+  - [x] SyncEvent.test.ts (8)
+
+## Verification (pending — tests not yet passing)
+
+- [ ] Recover MongoDB memory server binary download/cache
+- [ ] Run all 41 model tests (target: all passing)
+- [ ] pnpm turbo run type-check
+- [ ] pnpm turbo run lint
+- [ ] pnpm --filter @monorepo/api build
+- [ ] pnpm turbo run build
+
+## Not Implemented (out of scope for Phase 2)
+
+- [ ] API business routes (only `/api/v1/health` exists)
+- [ ] Rate limiting
+- [ ] Encrypted extension storage
+
+## Notes
+
+- Tests exist but have **not yet passed**. Do not mark as passed until verification succeeds.
+- Outdated "database schemas/indexes still planned" claims removed from docs/DATABASE.md.

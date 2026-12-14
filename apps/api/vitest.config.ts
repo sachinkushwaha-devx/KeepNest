@@ -1,6 +1,7 @@
 import { defineConfig } from "vitest/config";
 
 export default defineConfig({
+  globalSetup: ["./src/database/__tests__/globalSetup.ts"],
   test: {
     globals: true,
     environment: "node",
