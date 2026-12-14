@@ -32,7 +32,7 @@
 
 # Phase 2 — Database Finalization & Test Recovery
 
-## Status: Implemented (verification pending)
+## Status: Implemented & verified
 
 ## Completed
 
@@ -53,14 +53,14 @@
   - [x] Integration.test.ts (7)
   - [x] SyncEvent.test.ts (8)
 
-## Verification (pending — tests not yet passing)
+## Verification (complete)
 
-- [ ] Recover MongoDB memory server binary download/cache
-- [ ] Run all 41 model tests (target: all passing)
-- [ ] pnpm turbo run type-check
-- [ ] pnpm turbo run lint
-- [ ] pnpm --filter @monorepo/api build
-- [ ] pnpm turbo run build
+- [x] Recover MongoDB memory server binary download/cache
+- [x] Run all 41 model tests (41 passed, 0 failed, 0 skipped)
+- [x] pnpm turbo run type-check (6/6 packages)
+- [x] pnpm turbo run lint (passed)
+- [x] pnpm --filter @monorepo/api build (passed)
+- [x] pnpm turbo run build (6/6 packages)
 
 ## Not Implemented (out of scope for Phase 2)
 

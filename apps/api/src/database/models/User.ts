@@ -37,6 +37,7 @@ const userSchema = new Schema({
   toJSON: {
     transform: (_doc, ret) => {
       const { passwordHash: _passwordHash, ...rest } = ret;
+      void _passwordHash;
       return rest;
     },
   },
