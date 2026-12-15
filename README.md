@@ -1,6 +1,6 @@
 # Monorepo Foundation
 
-Production-grade monorepo project consisting of a React web application, Chrome browser extension, Node.js backend API, and shared TypeScript packages.
+Productionn-grade monorepo project consisting of a React web application, Chrome browser extension, Node.js backend API, and shared TypeScript packages.
 
 ## Technology Stack
 
