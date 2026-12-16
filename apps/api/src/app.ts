@@ -3,6 +3,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { healthRouter } from "./routes/v1/health";
+import { authRouter } from "./routes/v1";
 import { config } from "./config";
 
 export function createApp(): Application {
@@ -29,6 +30,9 @@ export function createApp(): Application {
 
   // Health check route under /api/v1
   app.use("/api/v1", healthRouter);
+
+  // Auth routes under /api/v1/auth
+  app.use("/api/v1/auth", authRouter);
 
   // 404 handler
   app.use((_req, res) => {

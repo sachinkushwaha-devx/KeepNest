@@ -5,6 +5,8 @@ import { Collection } from "../models/Collection";
 import { SavedItem } from "../models/SavedItem";
 import { Integration } from "../models/Integration";
 import { SyncEvent } from "../models/SyncEvent";
+import { Session } from "../models/Session";
+import { RefreshTokenRecovery } from "../models/RefreshTokenRecovery";
 
 let mongoServer: MongoMemoryServer | null = null;
 
@@ -41,6 +43,8 @@ export async function setupDatabase(): Promise<void> {
         SavedItem.init(),
         Integration.init(),
         SyncEvent.init(),
+        Session.init(),
+        RefreshTokenRecovery.init(),
       ]);
       return;
     } catch (err) {

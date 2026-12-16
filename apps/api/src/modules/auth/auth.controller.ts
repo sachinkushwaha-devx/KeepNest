@@ -100,6 +100,20 @@ export async function register(
     setRefreshTokenCookie(res, opaqueToken);
     setCsrfTokenCookie(res, csrfToken);
 
+    res.status(201).json({
+      user: {
+        id: user._id.toString(),
+        name: user.name,
+        email: user.email,
+        createdAt: user.createdAt,
+      },
+      accessToken,
+    });
+  } catch (err) {
+    next(err);
+  }
+}
+
 export async function refresh(
   req: Request,
   res: Response,
@@ -240,20 +254,6 @@ export async function me(
         name: user.name,
         email: user.email,
       },
-    });
-  } catch (err) {
-    next(err);
-  }
-}
-
-    res.status(201).json({
-      user: {
-        id: user._id.toString(),
-        name: user.name,
-        email: user.email,
-        createdAt: user.createdAt,
-      },
-      accessToken,
     });
   } catch (err) {
     next(err);
