@@ -8,6 +8,64 @@ This document is a plan only. It stops here and awaits separate implementation a
 
 ---
 
+## Section 0: Migration Lock Design (Corrected)
+
+### 0.1 Atomic Lock Acquisition — Missing and Expired Locks
+
+The migration script uses a dedicated `migration_locks` collection for distributed locking. Lock acquisition is atomic and handles both missing and expired locks:
+
+**Missing lock (first acquisition):**
+- `findOneAndUpdate({ migrationId, collectionName }, { $set: { holder: <process-id>, lockedAt: <now>, lockExpiry: <now + leaseMs> }, $setOnInsert: { createdAt: <now> } }, { upsert: true, returnDocument: "after" })`
+- If no document exists, MongoDB inserts and returns the new document — lock acquired.
+
+**Expired lock (stale holder crashed):**
+- `findOneAndUpdate({ migrationId, collectionName, lockExpiry: { $lt: <now> } }, { $set: { holder: <process-id>, lockedAt: <now>, lockExpiry: <now + leaseMs>, fencedPreviousHolder: <previous-holder>, fencedAt: <now> } }, { returnDocument: "after" })`
+- If the lock document exists and `lockExpiry` is in the past, the update atomically steals the lock and records the previous holder as fenced.
+
+**Active lock (another process holds it):**
+- The query filter `{ migrationId, collectionName, lockExpiry: { $lt: <now> } }` does not match. `findOneAndUpdate` returns `null`. Lock acquisition fails; the script exits and requires operator intervention or waits for expiry.
+
+### 0.2 Lease Expiry and Heartbeat/Renewal
+
+- **Lease duration (`leaseMs`):** 5 minutes (300,000 ms).
+- **Heartbeat interval:** Every 30 seconds while the migration is actively running.
+- **Renewal:** `findOneAndUpdate({ migrationId, collectionName, holder: <current-holder> }, { $set: { lockExpiry: <now + leaseMs>, lastHeartbeat: <now> } }, { returnDocument: "after" })`.
+- Renewal only succeeds if the current holder still matches. If the holder has changed (lock was stolen), renewal returns `null` and the script stops immediately.
+- If the process crashes, the lock expires automatically after `leaseMs` without requiring heartbeat.
+
+### 0.3 Unique Migration Identity
+
+- `migrationId`: `"session-purgeat-backfill-v1"`
+- `collectionName`: `"sessions"`
+- A unique index on `{ migrationId: 1, collectionName: 1 }` ensures only one lock document per migration/collection pair.
+
+### 0.4 Fencing Token
+
+- Each lock acquisition generates a monotonically increasing `fencingToken` (e.g., a timestamp-based UUID or an incrementing counter stored on the lock document).
+- Every migration-state write (checkpoint update) includes the current `fencingToken`.
+- Before applying a migration-state checkpoint, the script verifies that the lock document's current `fencingToken` matches the one used for that write. If they differ, the lock has been stolen; the script aborts immediately.
+- This prevents an expired-lock holder whose lease has lapsed from continuing to write migration state after a new holder has taken over.
+
+### 0.5 Safe Release by Current Lock Holder Only
+
+- Release: `deleteOne({ migrationId, collectionName, holder: <current-holder>, fencingToken: <current-fencingToken> })`.
+- The delete only succeeds if both `holder` and `fencingToken` match the current lock holder.
+- If the process crashes before releasing, the lock expires via `lockExpiry` (Section 0.2) and can be acquired by another process after expiry.
+
+### 0.6 Crash Recovery Without Relying Solely on Asynchronous TTL Deletion
+
+- **Primary recovery:** Lock expiry via `lockExpiry` timestamp (Section 0.2). A crashed process's lock becomes stealable after `leaseMs`.
+- **Secondary recovery:** The migration-state collection (Section 2.5) records checkpoints. On rerun, the script reads the last checkpoint and resumes or restarts from the last verified state — it does not assume the previous process completed any phase.
+- **No TTL dependency:** The `migration_locks` collection does **not** use a MongoDB TTL index for lock expiry. Expiry is enforced application-side by comparing `lockExpiry < now` in the lock acquisition query. This avoids relying on MongoDB's asynchronous TTL monitor (typically every 60 seconds) for correctness.
+
+### 0.7 Distinction from Ordinary Application Data
+
+- Collection name `migration_locks` and `migration_state` are prefixed to avoid collision with application collections (`sessions`, `users`, etc.).
+- Application code (`auth.controller.ts`, `refresh-token.service.ts`, etc.) never reads or writes `migration_locks` or `migration_state`.
+- Unique index on `{ migrationId: 1, collectionName: 1 }` in both collections prevents accidental duplicate records.
+
+---
+
 ## Section 1: Concurrent Transaction Model — Corrected
 
 ### 1.1 Both Possible Outcomes for Concurrent Recovery Record Consumption
@@ -15,13 +73,14 @@ This document is a plan only. It stops here and awaits separate implementation a
 When two concurrent transactions (T1 and T2) attempt to consume the same `RefreshTokenRecovery` record via a conditional update, there are exactly two possible outcomes. Neither is guaranteed absent.
 
 **Outcome A — Conditional update returns no match (logical no-match)**
-- T1's conditional update matches and consumes the record.
+- T1's `findOneAndUpdate({ sourceTokenHash, used: false, expiresAt: { $gt: now } }, { $set: { used: true } })` matches and consumes the record.
 - T2's identical conditional update matches nothing because `used` is now `true`. `findOneAndUpdate` returns `null`. No exception is thrown by MongoDB.
 
 **Outcome B — MongoDB raises a transient transaction/write-conflict error**
 - Both T1 and T2 attempt to write to the same document within their transactions.
 - MongoDB detects a write-write conflict and raises a transient error (`TransientTransactionError` or a write-conflict error code).
 - MongoDB aborts the affected transaction.
+
 ### 1.2 Idempotent Recovery Lookup and Decision Flow (Corrected)
 
 The previous plan's query `findOne({ sourceTokenHash, used: false, expiresAt: { $gt: now } })` incorrectly filtered out already-consumed records, making idempotent recovery impossible. The corrected flow is:
@@ -174,30 +233,69 @@ Required behavior:
 
 ## Section 2: Complete Production Index Provisioning
 
-### 2.1 Deterministic Index Names (Session Collection)
+### 2.1 Complete Index Inventory — All Models
 
-| # | Key Pattern | Deterministic Name | Options |
-|---|---|---|---|
-| 2 | `{ userId: 1 }` | `idx_sessions_userId_1` | `{}` |
-| 3 | `{ familyId: 1 }` | `idx_sessions_familyId_1` | `{}` |
-| 4 | `{ refreshTokenHash: 1 }` | `idx_sessions_refreshTokenHash_unique` | `{ unique: true }` |
-| 5 | `{ rotatedFrom: 1 }` | `idx_sessions_rotatedFrom_unique_partial` | `{ unique: true, partialFilterExpression: { rotatedFrom: { $type: "string" } } }` |
-| 6 | `{ expiresAt: 1 }` | `idx_sessions_expiresAt_1` | `{}` |
-| 7 | `{ purgeAt: 1 }` | `idx_sessions_purgeAt_ttl_0` | `{ expireAfterSeconds: 0 }` |
+Shared index definitions are the single source of truth for both production provisioning and test setup. Every existing model index from Phase 1/Phase 2 is preserved, plus Phase 3 additions.
 
-### 2.2 RefreshTokenRecovery Collection Indexes
+**User collection:**
 
-Actual recovery-record query patterns observed in `refresh-token.service.ts`:
+| # | Key Pattern | Options | Deterministic Name | Source | Supports Query |
+|---|---|---|---|---|---|
+| U1 | `{ email: 1 }` | `{ unique: true }` | `idx_users_email_unique` | Phase 1/2 (existing) | Unique email lookup, `findByEmail` |
 
-1. `RefreshTokenRecovery.findOneAndUpdate({ sourceTokenHash, used: false, expiresAt: { $gt: now } }, { $set: { used: true } })` — conditional consumption
-2. `RefreshTokenRecovery.findOne({ sourceTokenHash })` — idempotent lookup of consumed record
+**Collection collection:**
 
-Required indexes:
+| # | Key Pattern | Options | Deterministic Name | Source | Supports Query |
+|---|---|---|---|---|---|
+| C1 | `{ userId: 1, createdAt: -1 }` | `{}` | `idx_collections_userId_createdAt` | Phase 1/2 (existing) | User-scoped collection queries sorted by creation |
+| C2 | `{ parentId: 1 }` | `{}` | `idx_collections_parentId_1` | Phase 1/2 (existing) | Nested collection traversal |
+| C3 | `{ userId: 1, parentId: 1 }` | `{}` | `idx_collections_userId_parentId` | Phase 1/2 (existing) | Compound user + parent queries |
 
-| # | Key Pattern | Options | Deterministic Name | Supports Query |
-|---|---|---|---|---|
-| R1 | `{ sourceTokenHash: 1 }` | `{ unique: true }` | `idx_recovery_sourceTokenHash_unique` | All lookups by `sourceTokenHash` (conditional consume, idempotent read). Ensures one recovery record per source token. |
-| R2 | `{ expiresAt: 1 }` | `{ expireAfterSeconds: 0 }` | `idx_recovery_expiresAt_ttl_0` | Background TTL cleanup of expired recovery records. Application logic still validates `expiresAt > now` before consuming; TTL is cleanup only. |
+**SavedItem collection:**
+
+| # | Key Pattern | Options | Deterministic Name | Source | Supports Query |
+|---|---|---|---|---|---|
+| SI1 | `{ userId: 1, capturedAt: -1 }` | `{}` | `idx_savedItems_userId_capturedAt` | Phase 1/2 (existing) | User-scoped saved-item queries sorted by capture |
+| SI2 | `{ userId: 1, platform: 1 }` | `{}` | `idx_savedItems_userId_platform` | Phase 1/2 (existing) | Platform filtering per user |
+| SI3 | `{ userId: 1, contentType: 1 }` | `{}` | `idx_savedItems_userId_contentType` | Phase 1/2 (existing) | Content-type filtering per user |
+| SI4 | `{ userId: 1, tags: 1 }` | `{}` | `idx_savedItems_userId_tags` | Phase 1/2 (existing) | Tag queries per user |
+| SI5 | `{ collectionIds: 1 }` | `{}` | `idx_savedItems_collectionIds` | Phase 1/2 (existing) | Collection membership queries |
+
+**Integration collection:**
+
+| # | Key Pattern | Options | Deterministic Name | Source | Supports Query |
+|---|---|---|---|---|---|
+| I1 | `{ userId: 1 }` | `{}` | `idx_integrations_userId_1` | Phase 1/2 (existing) | User-scoped integration queries |
+| I2 | `{ userId: 1, platform: 1 }` | `{ unique: true }` | `idx_integrations_userId_platform_unique` | Phase 1/2 (existing) | Unique user + platform combination |
+
+**SyncEvent collection:**
+
+| # | Key Pattern | Options | Deterministic Name | Source | Supports Query |
+|---|---|---|---|---|---|
+| SE1 | `{ userId: 1, createdAt: -1 }` | `{}` | `idx_syncEvents_userId_createdAt` | Phase 1/2 (existing) | User-scoped event lookup sorted by creation |
+| SE2 | `{ eventId: 1 }` | `{ unique: true }` | `idx_syncEvents_eventId_unique` | Phase 1/2 (existing) | Idempotency — prevent duplicate event processing |
+| SE3 | `{ userId: 1, eventId: 1 }` | `{}` | `idx_syncEvents_userId_eventId` | Phase 1/2 (existing) | Compound user + event lookup |
+| SE4 | `{ status: 1, createdAt: 1 }` | `{}` | `idx_syncEvents_status_createdAt` | Phase 1/2 (existing) | Status-based queries |
+
+**Session collection (Phase 2 existing + Phase 3 additions):**
+
+| # | Key Pattern | Options | Deterministic Name | Source | Supports Query |
+|---|---|---|---|---|---|
+| S1 | `{ userId: 1 }` | `{}` | `idx_sessions_userId_1` | Phase 1/2 (existing) | User-scoped session queries |
+| S2 | `{ familyId: 1 }` | `{}` | `idx_sessions_familyId_1` | Phase 1/2 (existing) | Token-family session queries |
+| S3 | `{ refreshTokenHash: 1 }` | `{ unique: true }` | `idx_sessions_refreshTokenHash_unique` | Phase 1/2 (existing) | Unique refresh token lookup |
+| S4 | `{ rotatedFrom: 1 }` | `{ unique: true, partialFilterExpression: { rotatedFrom: { $type: "string" } } }` | `idx_sessions_rotatedFrom_unique_partial` | Phase 3 (new) | Rotation chain walking — one successor per predecessor |
+| S5 | `{ expiresAt: 1 }` | `{}` | `idx_sessions_expiresAt_1` | Phase 1/2 (existing) | Session expiry validation queries |
+| S6 | `{ purgeAt: 1 }` | `{ expireAfterSeconds: 0 }` | `idx_sessions_purgeAt_ttl_0` | Phase 3 (TTL gated) | Background TTL cleanup — created only after Stage 2 verification |
+
+**RefreshTokenRecovery collection (Phase 2 existing):**
+
+| # | Key Pattern | Options | Deterministic Name | Source | Supports Query |
+|---|---|---|---|---|---|
+| R1 | `{ sourceTokenHash: 1 }` | `{ unique: true }` | `idx_recovery_sourceTokenHash_unique` | Phase 1/2 (existing) | All lookups by `sourceTokenHash` (conditional consume, idempotent read). Ensures one recovery record per source token. |
+| R2 | `{ expiresAt: 1 }` | `{ expireAfterSeconds: 0 }` | `idx_recovery_expiresAt_ttl_0` | Phase 1/2 (existing) | Background TTL cleanup of expired recovery records. Application logic still validates `expiresAt > now` before consuming; TTL is cleanup only. |
+
+**Preservation guarantee:** All Phase 1/2 indexes (U1–SE4, S1–S3, S5, R1–R2) are retained exactly as defined in the existing model schemas. No existing index is removed, renamed, or structurally altered. Phase 3 additions are S4 (new `rotatedFrom` partial unique index) and S6 (TTL index on `purgeAt`, gated behind Stage 2 verification).
 
 **Do not invent unnecessary indexes.** A compound index on `{ sourceTokenHash, used, expiresAt }` is not required because `sourceTokenHash` is unique and selective enough.
 
@@ -218,16 +316,37 @@ Required indexes:
 - A structurally compatible index with a **different name** must be **accepted and logged**. Do not drop or recreate it solely to standardize its name.
 - An **incompatible index** (any structural attribute differs) must cause a **clear provisioning failure** and require operator intervention. Do not silently drop or replace it.
 
-### 2.4 Session Collection Index Provisioning Specification
+### 2.4 Collection Index Provisioning Specification (All Models)
 
-| # | Key Pattern | Options | Creates or Verifies | Incompatible Detection & Handling | Maintenance Window | Test Setup Invocation |
+| Collection | # | Key Pattern | Options | Deterministic Name | Source | Incompatible Detection & Handling |
 |---|---|---|---|---|---|---|
-| 2 | `{ userId: 1 }` | `{}` | Creates if missing; verifies if present | Compare structural attributes only. Index name is informational. If incompatible, flag. | No | Same provisioning function |
-| 3 | `{ familyId: 1 }` | `{}` | Creates if missing; verifies if present | Compare structural attributes only. Index name is informational. If incompatible, flag. | No | Same provisioning function |
-| 4 | `{ refreshTokenHash: 1 }` | `{ unique: true }` | Creates if missing; verifies if present | Compare structural attributes only. Non-unique index or duplicate data → flag and require operator resolution. | Yes, if duplicates exist | Same provisioning function |
-| 5 | `{ rotatedFrom: 1 }` | `{ unique: true, partialFilterExpression: { rotatedFrom: { $type: "string" } } }` | Creates if missing; verifies if present | Compare structural attributes only. Missing/different partial filter → flag. | No | Same provisioning function |
-| 6 | `{ expiresAt: 1 }` | `{}` | Creates if missing; verifies if present | Compare structural attributes only. TTL options on `expiresAt` → flag as incompatible. | No | Same provisioning function |
-| 7 | `{ purgeAt: 1 }` | `{ expireAfterSeconds: 0 }` | Creates if missing; verifies if present | Compare structural attributes only. Non-TTL or different `expireAfterSeconds` → flag. Name is informational. | Yes, if drop/recreate required | Same provisioning function |
+| users | U1 | `{ email: 1 }` | `{ unique: true }` | `idx_users_email_unique` | Phase 1/2 | Non-unique email index or duplicate data → flag; require operator resolution |
+| collections | C1 | `{ userId: 1, createdAt: -1 }` | `{}` | `idx_collections_userId_createdAt` | Phase 1/2 | Different key pattern/order/options → flag |
+| collections | C2 | `{ parentId: 1 }` | `{}` | `idx_collections_parentId_1` | Phase 1/2 | Different key pattern/options → flag |
+| collections | C3 | `{ userId: 1, parentId: 1 }` | `{}` | `idx_collections_userId_parentId` | Phase 1/2 | Different key pattern/options → flag |
+| savedItems | SI1 | `{ userId: 1, capturedAt: -1 }` | `{}` | `idx_savedItems_userId_capturedAt` | Phase 1/2 | Different key pattern/order/options → flag |
+| savedItems | SI2 | `{ userId: 1, platform: 1 }` | `{}` | `idx_savedItems_userId_platform` | Phase 1/2 | Different key pattern/options → flag |
+| savedItems | SI3 | `{ userId: 1, contentType: 1 }` | `{}` | `idx_savedItems_userId_contentType` | Phase 1/2 | Different key pattern/options → flag |
+| savedItems | SI4 | `{ userId: 1, tags: 1 }` | `{}` | `idx_savedItems_userId_tags` | Phase 1/2 | Different key pattern/options → flag |
+| savedItems | SI5 | `{ collectionIds: 1 }` | `{}` | `idx_savedItems_collectionIds` | Phase 1/2 | Different key pattern/options → flag |
+| integrations | I1 | `{ userId: 1 }` | `{}` | `idx_integrations_userId_1` | Phase 1/2 | Different key pattern/options → flag |
+| integrations | I2 | `{ userId: 1, platform: 1 }` | `{ unique: true }` | `idx_integrations_userId_platform_unique` | Phase 1/2 | Non-unique or different key pattern → flag |
+| syncEvents | SE1 | `{ userId: 1, createdAt: -1 }` | `{}` | `idx_syncEvents_userId_createdAt` | Phase 1/2 | Different key pattern/order/options → flag |
+| syncEvents | SE2 | `{ eventId: 1 }` | `{ unique: true }` | `idx_syncEvents_eventId_unique` | Phase 1/2 | Non-unique or different key → flag |
+| syncEvents | SE3 | `{ userId: 1, eventId: 1 }` | `{}` | `idx_syncEvents_userId_eventId` | Phase 1/2 | Different key pattern/options → flag |
+| syncEvents | SE4 | `{ status: 1, createdAt: 1 }` | `{}` | `idx_syncEvents_status_createdAt` | Phase 1/2 | Different key pattern/order/options → flag |
+| sessions | S1 | `{ userId: 1 }` | `{}` | `idx_sessions_userId_1` | Phase 1/2 | Different key pattern/options → flag |
+| sessions | S2 | `{ familyId: 1 }` | `{}` | `idx_sessions_familyId_1` | Phase 1/2 | Different key pattern/options → flag |
+| sessions | S3 | `{ refreshTokenHash: 1 }` | `{ unique: true }` | `idx_sessions_refreshTokenHash_unique` | Phase 1/2 | Non-unique or duplicate data → flag; require operator resolution |
+| sessions | S4 | `{ rotatedFrom: 1 }` | `{ unique: true, partialFilterExpression: { rotatedFrom: { $type: "string" } } }` | `idx_sessions_rotatedFrom_unique_partial` | Phase 3 | Missing/different partial filter or unique → flag |
+| sessions | S5 | `{ expiresAt: 1 }` | `{}` | `idx_sessions_expiresAt_1` | Phase 1/2 | TTL options on `expiresAt` → flag as incompatible |
+| sessions | S6 | `{ purgeAt: 1 }` | `{ expireAfterSeconds: 0 }` | `idx_sessions_purgeAt_ttl_0` | Phase 3 | Non-TTL or different `expireAfterSeconds` → flag |
+| refreshTokenRecovery | R1 | `{ sourceTokenHash: 1 }` | `{ unique: true }` | `idx_recovery_sourceTokenHash_unique` | Phase 1/2 | Non-unique or duplicate data → flag; require operator resolution |
+| refreshTokenRecovery | R2 | `{ expiresAt: 1 }` | `{ expireAfterSeconds: 0 }` | `idx_recovery_expiresAt_ttl_0` | Phase 1/2 | Non-TTL or different `expireAfterSeconds` → flag |
+
+**Preservation guarantee:** All Phase 1/2 indexes (U1–SE4, S1–S3, S5, R1–R2) are retained exactly as defined in the existing model schemas. No existing index is removed, renamed, or structurally altered. Phase 3 additions are S4 (new `rotatedFrom` partial unique index) and S6 (TTL index on `purgeAt`, gated behind Stage 2 verification).
+
+**Do not invent unnecessary indexes.** A compound index on `{ sourceTokenHash, used, expiresAt }` is not required because `sourceTokenHash` is unique and selective enough.
 
 ### 2.5 Explicit, Repeatable Production Provisioning Entry Point
 
@@ -236,15 +355,17 @@ Required indexes:
 This is the single production index provisioning entry point. It:
 
 1. Connects to the production MongoDB URI from `config.databaseUrl`.
-2. For each required index (Session 2–7 and Recovery R1–R2), calls `db.collection.indexes()` to enumerate existing indexes.
-3. Compares each expected index against existing indexes using structural compatibility. Index name is informational.
-4. **Creates** missing indexes via `db.collection.createIndex(keyPattern, options)`.
-5. **Verifies** structurally matching indexes and skips them (even if the name differs; log the difference).
-6. **Handles incompatible indexes:** logs a warning, throws a `ProvisioningError`, does **not** drop/replace/rewrite.
-7. **Exits non-zero** on any incompatible index.
-8. **Preserves existing data:** never silently drops, replaces, or rewrites indexes.
+2. Acquires the distributed migration lock (Section 0) before proceeding.
+3. For each required index (all collections in Section 2.4), calls `db.collection.indexes()` to enumerate existing indexes.
+4. Compares each expected index against existing indexes using structural compatibility. Index name is informational.
+5. **Creates** missing indexes via `db.collection.createIndex(keyPattern, options)`.
+6. **Verifies** structurally matching indexes and skips them (even if the name differs; log the difference).
+7. **Handles incompatible indexes:** logs a warning, throws a `ProvisioningError`, does **not** drop/replace/rewrite.
+8. **Exits non-zero** on any incompatible index.
+9. **Preserves existing data:** never silently drops, replaces, or rewrites indexes.
+10. Releases the migration lock (Section 0.5) on completion or failure.
 
-**Session TTL index gating (index #7):** The script must **not** create the `{ purgeAt: 1 }` TTL index until Section 3.4 backfill and verification completed successfully. Verification is a hard prerequisite gate.
+**Session TTL index gating (index S6):** The script must **not** create the `{ purgeAt: 1 }` TTL index until Stage 2 backfill and verification completed successfully. Stage 1 creates all non-TTL indexes only. The TTL index creation call is gated behind the Stage 2 verification result and is **not** reachable from any Stage 1 code path.
 
 **Already-existing Session TTL index — Case A vs Case B:**
 
@@ -252,8 +373,8 @@ This is the single production index provisioning entry point. It:
   - Treat as potentially unsafe. Stop provisioning immediately. Do **not** begin backfill or unset operations while the TTL index is active.
   - Do **not** accept a TTL-monitor race window as safe.
   - Require explicit, auditable operator intervention to remove it. Not a silent drop by the script.
-  - Verify the TTL index is **absent** before backfill begins.
-  - After operator confirms removal, run complete backfill and verification (Section 3.4), then recreate the TTL index only after successful verification.
+  - Verify the TTL index is **absent** before Stage 2 backfill begins.
+  - After operator confirms removal, run Stage 2 backfill and verification (Section 4.4), then recreate the TTL index only after successful verification.
   - Report that documents deleted before removal cannot be recovered.
   - If the index cannot safely be removed, stop and require operator intervention.
 
@@ -266,7 +387,7 @@ This is the single production index provisioning entry point. It:
 
 **Durable migration-state mechanism:**
 
-The script maintains a durable, auditable migration record containing:
+The script maintains a durable, auditable migration record in the `migration_state` collection (Section 0) containing:
 
 - **Identity:** migration ID (`session-purgeat-backfill-v1`), collection (`sessions`), target TTL index name.
 - **Version:** schema version of the record format.
@@ -308,7 +429,7 @@ The `verification_complete` state (with `all_conditions_passed: true` and verifi
 - Do **not** rely on `Model.init()` to create indexes in production.
 - Do not claim unverified deployment scripts already exist. This migration script must be created as part of Phase 3 implementation.
 
-**Test setup:** `apps/api/src/database/__tests__/setup.ts` must invoke the same index definitions so test indexes match production exactly.
+**Test setup:** `apps/api/src/database/__tests__/setup.ts` must invoke the same index definitions (Section 2.4) so test indexes match production exactly. Test setup creates indexes directly against the in-memory test database — no backfill, no migration-state logic, no TTL gate.
 
 ---
 
@@ -399,7 +520,111 @@ An existing `purgeAt` value is **invalid** when:
 | Session validity | `expiresAt` + `revoked` | Application logic on every auth request | Determine if session can still be used |
 | Record retention | `purgeAt` | MongoDB TTL monitor (background) | Determine when document can be purged from storage |
 
+
 ---
+
+## Section 4: Encryption Error Handling (Corrected)
+
+### 4.1 Error Classification Policy
+
+| Scenario | HTTP Status | Internal Code | Client Message | Log Details |
+|---|---|---|---|---|
+| Missing recovery record | 401 | `RECOVERY_NOT_FOUND` | "Session invalid" | Record `_id`, `sourceTokenHash` |
+| Expired recovery record | 401 | `RECOVERY_EXPIRED` | "Session invalid" | Record `_id`, `expiresAt` |
+| Invalid recovery record (malformed fields) | 401 | `RECOVERY_INVALID` | "Session invalid" | Record `_id`, validation failure |
+| Unsupported `formatVersion` | 500 | `ENCRYPTION_UNSUPPORTED_VERSION` | "Internal server error" | Record `_id`, `formatVersion` |
+| AES-GCM authentication-tag failure | 500 | `ENCRYPTION_AUTH_FAILURE` | "Internal server error" | Record `_id`, error type (no ciphertext) |
+| Ciphertext corruption | 500 | `ENCRYPTION_DECRYPT_FAILURE` | "Internal server error" | Record `_id`, error type (no plaintext) |
+| Missing or invalid encryption key | Startup failure | `CONFIG_INVALID_KEY` | N/A (process exits) | Key validation failure |
+| Successful decryption | 200 | N/A | Success token | None (no crypto details logged) |
+
+### 4.2 Missing, Expired, or Invalid Recovery Records: 401
+
+- **Missing:** No document with the given `sourceTokenHash` exists. Return 401.
+- **Expired:** Document exists but `expiresAt <= now`. Return 401.
+- **Invalid:** Document exists but required fields are missing or malformed (e.g., `successorTokenEncrypted`, `iv`, `authTag` absent or wrong type). Return 401.
+- These are **not** infrastructure failures; no retry is attempted.
+
+### 4.3 Unsupported `formatVersion`: Fail Safely
+
+- Read `formatVersion` from the recovery record.
+- If `formatVersion` is a number greater than the current supported version (initially `1`), abort the transaction and return 500 with `ENCRYPTION_UNSUPPORTED_VERSION`.
+- If `formatVersion` is a non-numeric type (string, object, null), abort the transaction and return 500 with `ENCRYPTION_UNSUPPORTED_VERSION`.
+- Do **not** attempt an unknown decryption format. Do not fall back to a default version without explicit confirmation.
+- Backward compatibility for existing records without `formatVersion` is preserved **only after** confirming that their actual stored encryption format matches version 1 (AES-256-GCM with the existing envelope structure). If the stored format cannot be confirmed as version 1, treat the record as unsupported (500).
+
+### 4.4 AES-GCM Authentication-Tag Failure or Ciphertext Corruption
+
+- If `decipher.final()` throws due to authentication-tag mismatch, abort the transaction immediately.
+- Log an **internal security error** with the record `_id` and error type (no ciphertext, no plaintext, no key material).
+- Return 500 with a generic message (`ENCRYPTION_AUTH_FAILURE` or `ENCRYPTION_DECRYPT_FAILURE`). Never expose cryptographic details to clients.
+- Authentication-tag failure indicates data corruption or tampering; do not retry decryption.
+
+### 4.5 Missing or Invalid Encryption Key: Startup Configuration Failure
+
+- `RECOVERY_ENCRYPTION_KEY` must decode to exactly 32 bytes (256 bits) via `parse32ByteKey`.
+- If the key is missing, not valid base64, or decodes to a length other than 32 bytes, the process fails at startup with `CONFIG_INVALID_KEY`.
+- The API does not start without a valid encryption key.
+
+### 4.6 No Cryptographic Details Exposed to Clients
+
+- Client responses contain only generic error messages ("Session invalid", "Internal server error").
+- Logs contain record identifiers and error types only — never ciphertext, plaintext, IV, auth tags, or the encryption key.
+- Stack traces are not returned to clients.
+
+---
+
+## Section 5: Stage Boundaries (Clarified)
+
+### 5.1 Stage 1 — Index Infrastructure and Provisioning Foundation
+
+**Establishes:**
+- Shared index specifications (`apps/api/src/database/migrations/index-definitions.ts`) covering all models (Section 2.4).
+- Safe `autoIndex: false` configuration in `connection.ts`.
+- Migration-state and lock infrastructure (`migration_state` and `migration_locks` collections, Section 0).
+- Production provisioning entry point (`ensure-session-indexes.ts`, Section 2.5).
+
+**Stage 1 does NOT:**
+- Perform production backfill of `purgeAt` values.
+- Create the Session TTL index (`idx_sessions_purgeAt_ttl_0`).
+- Modify any refresh-token business logic.
+- Modify `auth.controller.ts`, `refresh-token.service.ts`, or any authentication endpoint.
+
+**TTL index creation prevention:** The TTL index creation call (`db.collection.createIndex({ purgeAt: 1 }, { expireAfterSeconds: 0 })`) is located exclusively in the Stage 2 code path of `ensure-session-indexes.ts`. Stage 1's provisioning script creates all non-TTL indexes (S1–S5, R1–R2, U1–SE4) and exits. No Stage 1 code path can reach the TTL index creation call.
+
+### 5.2 Stage 2 — `purgeAt` Lifecycle, Backfill, Verification, and TTL Migration
+
+**Implements:**
+- `purgeAt` backfill for all existing Session documents (Section 3.4).
+- Verification of Conditions 1–3 (Section 3.4).
+- Operator-review handling (unset `purgeAt`, preserve for manual investigation).
+- TTL index creation gate — creates `idx_sessions_purgeAt_ttl_0` only after all conditions pass.
+- Migration-state checkpoint progression to `verification_complete` and `ttl_index_created`.
+
+**Stage 2 does NOT:**
+- Modify refresh-token recovery business logic.
+- Change `recoverRefreshToken` or `rotateRefreshToken` transaction handling.
+- Add integration tests.
+
+### 5.3 Stage 3 — Refresh-Token Recovery, Idempotency, and Transaction Handling
+
+**Implements:**
+- Corrected idempotent recovery flow in `refresh-token.service.ts` (Section 1.2).
+- Consistent no-match rule (Section 1.3).
+- Safe unknown-commit handling (Section 1.4).
+- `formatVersion` field on `RefreshTokenRecovery` (Section 4.3).
+- Encryption error handling (Section 4).
+
+**Stage 3 does NOT:**
+- Create indexes or run migrations.
+- Modify `purgeAt` assignment or backfill logic.
+
+### 5.4 Stage 4 — Integration Tests and Regression Verification
+
+**Implements:**
+- Integration tests A1–F (Section 1.6).
+- Complete regression verification (all existing 41 model tests + new integration tests).
+
 
 ## Section 4: Final Response Requirements
 
