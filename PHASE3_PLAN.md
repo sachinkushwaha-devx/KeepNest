@@ -14,37 +14,79 @@ This document is a plan only. It stops here and awaits separate implementation a
 
 Replaces Section 0 entirely. Adds monotonic fencing tokens, holder-only fencing checks on every write/renewal, takeover behavior, and explicit old-process protection.
 
-### 1.1 Atomic Lock Acquisition — Redesigned
+### 1.1 Insert-Only First Acquisition — Four-Algorithm Redesign
 
-Dedicated `migration_locks` collection with a **unique compound index** on `{ migrationId: 1, collectionName: 1 }`. Acquisition uses `findOneAndUpdate` with the unique index as the sole protection mechanism.
+The `migration_locks` collection has a unique compound index on `{migrationId: 1, collectionName: 1}`. Ownership is never inferred merely because `findOneAndUpdate()` returned a document.
 
-**A. Missing lock (first acquisition) — insert-only, protected by unique index:**
+**Algorithm 1: First-time lock insertion (insert-only)**
 
-```findOneAndUpdate(
+```json
+findOneAndUpdate(
   { migrationId, collectionName },
   {
     $setOnInsert: {
-      holder: holder,
+      holder: claimantId,
       lockedAt: now,
       lockExpiry: now + leaseMs,
-      fencingToken: fencingToken,
+      fencingToken: nextFencingToken(),
       fencedPreviousHolder: null,
       fencedAt: null,
       createdAt: now,
     },
-    $set: { lastHeartbeat: now },
   },
-  { upsert: true, returnDocument: "after", bypassDocumentValidation: true }
+  { upsert: true, returnDocument: "after" }
 )
 ```
 
-- **If MongoDB inserts** (no existing doc with same `migrationId`+`collectionName`): lock acquired. New holder wins. `fencingToken` is recorded.
-- **If MongoDB updates** (existing doc matches): the `$setOnInsert` fields are ignored (they only apply on insert). The `$set` on `lastHeartbeat` still runs. **The doc is NOT overwritten** because the unique index prevents a second doc with the same keys from being inserted, and `findOneAndUpdate` on an existing doc only applies `$set` (not `$setOnInsert`).
+**Proof of ownership**: After this operation, the script MUST re-read the lock document and verify its `holder` field equals `claimantId`. If the holder differs, another process inserted first — abort acquisition immediately.
 
-**Critical: Duplicate-key race safety.** If two processes invoke this simultaneously with the same `migrationId`+`collectionName`:
-1. First process wins the upsert insert → gets the lock.
-2. Second process's upsert finds the existing doc → applies only `$set: { lastHeartbeat: now }` → no structural change to the lock. The `holder` and `fencingToken` remain unchanged.
-3. The second process **must not** proceed as lock holder; it should wait or exit.
+**Duplicate-key race handling**: If two processes invoke this simultaneously with the same `migrationId`+`collectionName`:
+- **First process**: The upsert performs an insert (no matching doc exists yet). It gains ownership. The document is created with `holder`, `fencingToken`, `lockedAt`, `lockExpiry`. Proceeds as lock owner **only if** the returned doc's `holder` matches `claimantId`.
+- **Second process**: The upsert finds the existing doc. `$setOnInsert` fields are ignored (they only apply on insert). The second process must **NOT** proceed as lock holder. It should wait, retry later, or exit. There is **no code path** that overwrites the existing holder or `fencingToken`.
+- **E11000 duplicate-key error handling**: If MongoDB returns a duplicate-key error, the script:
+  1. Re-reads the existing lock document.
+  2. Does **not** treat the losing claimant as owner.
+  3. Does **not** overwrite an active lock.
+  4. Retries **only** if the re-read confirms the holder is a different claimant and the process has not yet aborted.
+
+**Algorithm 2: Expired-lock takeover — separate atomic conditional update**
+
+This is a completely separate operation from missing-lock acquisition. It uses an explicit filter matching only expired locks:
+
+```json
+findOneAndUpdate(
+  { migrationId, collectionName, lockExpiry: { $lt: now } },
+  {
+    $set: {
+      holder: newHolder,
+      lockedAt: now,
+      lockExpiry: now + leaseMs,
+      fencingToken: <next fencing token>,
+      fencedPreviousHolder: <previous holder>,
+      fencedAt: now,
+    },
+    $inc: { lockGeneration: 1 },
+  },
+  { returnDocument: "after" }
+)
+```
+
+- **Condition**: `lockExpiry: { $lt: now }` in the query filter. This is an atomic condition — the update runs only if a document matches this filter.
+- **If a matching doc exists**: the holder is atomically replaced, `lockGeneration` increments, previous holder recorded as fenced. The new holder's fencingToken is the highest seen.
+- **If no matching doc exists**: returns `null` — another process holds the active lock. The acquiring process fails safely; the active lock must **never** be overwritten.
+- **Why this is safe**: The filter `lockExpiry: { $lt: now }` together with the `$set` and `$inc` is evaluated atomically by MongoDB. A process cannot claim an active lock because the filter requires `lockExpiry < now`.
+
+**Algorithm 3: Active lock detection**
+
+If both Algorithm 1 and Algorithm 2 return `null`, no lock was acquired. The script must wait and retry, or exit gracefully. **An active lock must never be overwritten.**
+
+**Algorithm 4: Duplicate-key race safety summary**
+
+| Scenario | Outcome |
+|---|---|
+| Two processes, same `migrationId`+`collectionName`, simultaneous | First inserts → gets lock. Second finds existing → must not proceed as holder. |
+| E11000 duplicate-key error | Re-read lock doc. Do not treat loser as owner. Do not overwrite active lock. Retry only if re-read confirms different holder. |
+| Process claims lock but holder ≠ claimantId after re-read | Abort acquisition immediately. |
 
 **B. Expired-lock takeover — separate atomic conditional update:**
 
