@@ -16,7 +16,7 @@ Replaces Section 0 entirely. Adds monotonic fencing tokens, holder-only fencing 
 
 ### 1.1 Atomic Lock Acquisition — Redesigned
 
-Dedicated `migration_locks` collection with a **unique compound index** on `{ migrationId: 1, collectionName: 1 }`. Acquisition uses `findOneAndUpdate` with the unique index as the sole protection mechanism. (Placed at line 17, duplicate at lines 79+ to be removed.)
+Dedicated `migration_locks` collection with a **unique compound index** on `{ migrationId: 1, collectionName: 1 }`. Acquisition uses `findOneAndUpdate` with the unique index as the sole protection mechanism.
 
 **A. Missing lock (first acquisition) — insert-only, protected by unique index:**
 
@@ -88,9 +88,13 @@ findOneAndUpdate(
   { upsert: true, returnDocument: "after" }
 )
 ```
-If no document exists, MongoDB inserts and returns it — lock acquired. New holder's `fencingToken` recorded.
+If no document exists, MongoDB inserts and returns it — lock acquired. New holder's `fencingToken` recorded via atomically incremented counter (see Issue 2). If another process already holds the lock (active), the upsert filter matches an existing document and no insertion occurs — the acquiring process must fail safely and exit; the existing lock must never be overwritten.
 
-**Expired lock (stale holder crashed):**
+**Expired-lock takeover** uses a separate atomic conditional update that requires `lockExpiry: { $lt: now }` in the query filter. This ensures only truly expired locks are stolen; an active lock must never be overwritten.
+
+**Duplicate-key race safety**: If two processes invoke the missing-lock acquisition simultaneously, the first upsert inserts the lock doc (winner). The second upsert finds the existing document and applies only `$set: { lastHeartbeat: now }` — no structural change to holder or fencingToken. The second process must not proceed as lock holder; it should wait or exit.
+
+### 1.3 Fencing Token
 ```
 findOneAndUpdate(
   { migrationId, collectionName, lockExpiry: { $lt: now } },
@@ -112,7 +116,9 @@ Atomically steals the lock, records previous holder as fenced, increments `lockG
 
 ### 1.3 Fencing Token
 
-- Monotonically increasing `fencingToken` per acquisition. Token is an atomically incremented counter stored in the migration lock document, starting from 1 on first acquisition. Each successful acquisition returns a strictly higher token than all previous holders. Heartbeat renewal does not increment the token. The `lockGeneration` counter tracks acquisitions separately from heartbeats.
+- Monotonically increasing `fencingToken` per acquisition. Token is an atomically incremented counter stored in the migration lock document, starting from 1 on first acquisition. Each successful acquisition returns a strictly higher token than all previous holders. **The counter is never reset — it durably persists across lock releases, expirations, and recreations.** Heartbeat renewal does not increment the acquisition counter; it only updates `lockExpiry` and `lastHeartbeat`. The `lockGeneration` counter tracks acquisitions separately from heartbeats.
+
+**Transactional fencing**: Every migration write (backfill mutation, index provisioning checkpoint, migration-state checkpoint, migration report, verification evidence) must re-read the lock document and verify its `fencingToken` still matches the current lock holder before committing. If the token differs, the process does not own the lock anymore — abort the write immediately. This is not a "check-then-write" separate step; it is part of the same atomic operation that prevents stale holders from writing after lease expiry.
 - Every migration-state checkpoint write includes the current `fencingToken`.
 - Before applying a checkpoint, the script verifies the lock document's current `fencingToken` matches. If different, lock was stolen — abort immediately.
 
