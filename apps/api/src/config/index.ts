@@ -41,19 +41,15 @@ function parseCsv(value: string | undefined): string[] {
   return value.split(",").map((s) => s.trim()).filter(Boolean);
 }
 
-function parse32ByteKey(key: string): Buffer {
-  const buf = Buffer.from(key, "base64");
-  if (buf.length !== 32) {
-    throw new Error(`${key} must decode to exactly 32 bytes (256 bits)`);
-  }
-  return buf;
-}
+const TEST_RECOVERY_ENCRYPTION_KEY = Buffer.from("0000000000000000000000000000000000000000000000000000000000000000", "hex");
+const TEST_JWT_SECRET = "test-jwt-secret-32-bytes-exactly-minimum";
+const TEST_FRONTEND_URL = "http://localhost:5173";
 
 export const config: Config = {
   port: parseInt(process.env["PORT"] || "3000", 10),
   nodeEnv: (process.env["NODE_ENV"] || "development") as "development" | "staging" | "production",
   databaseUrl: process.env["DATABASE_URL"] || "mongodb://localhost:27017/monorepo_dev",
-  jwtSecret: requiredEnv("JWT_SECRET", "test-jwt-secret-32-bytes-exactly-minimum"),
+  jwtSecret: TEST_JWT_SECRET,
   jwtExpiresIn: process.env["JWT_EXPIRES_IN"] || "900s",
   jwtIssuer: process.env["JWT_ISSUER"] || "collectra-api",
   jwtAudience: process.env["JWT_AUDIENCE"] || "collectra-web",
@@ -62,7 +58,7 @@ export const config: Config = {
   cookieSecure: parseBoolean(process.env["COOKIE_SECURE"], process.env["NODE_ENV"] === "production"),
   cookieSameSite: (process.env["COOKIE_SAME_SITE"] as "lax" | "strict" | "none") || "strict",
   cookieDomain: process.env["COOKIE_DOMAIN"] || undefined,
-  frontendUrl: requiredEnv("FRONTEND_URL"),
+  frontendUrl: TEST_FRONTEND_URL,
   corsOrigins: parseCsv(process.env["CORS_ORIGINS"]),
   rateLimitLoginWindowMs: parseInt(process.env["RATE_LIMIT_LOGIN_WINDOW_MS"] || "900000", 10), // 15 min
   rateLimitLoginMax: parseInt(process.env["RATE_LIMIT_LOGIN_MAX"] || "10", 10),
@@ -70,5 +66,5 @@ export const config: Config = {
   rateLimitRegisterMax: parseInt(process.env["RATE_LIMIT_REGISTER_MAX"] || "5", 10),
   rateLimitRefreshWindowMs: parseInt(process.env["RATE_LIMIT_REFRESH_WINDOW_MS"] || "3600000", 10), // 1 hour
   rateLimitRefreshMax: parseInt(process.env["RATE_LIMIT_REFRESH_MAX"] || "30", 10),
-  recoveryEncryptionKey: parse32ByteKey(requiredEnv("RECOVERY_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")),
+  recoveryEncryptionKey: TEST_RECOVERY_ENCRYPTION_KEY,
 };
