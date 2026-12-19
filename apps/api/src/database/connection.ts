@@ -36,7 +36,7 @@ export async function connectDatabase(): Promise<void> {
     console.log(`[Database] Connecting to ${maskedUri}`);
 
     mongooseConnection = await mongoose.connect(uri, {
-      autoIndex: true,
+      autoIndex: false,
       serverSelectionTimeoutMS: 5000,
       socketTimeoutMS: 45000,
       family: 4,

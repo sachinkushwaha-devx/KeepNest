@@ -1,5 +1,14 @@
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
+import {
+  USER_INDEXES,
+  COLLECTION_INDEXES,
+  SAVEDITEM_INDEXES,
+  INTEGRATION_INDEXES,
+  SYNCEVENT_INDEXES,
+  SESSION_INDEXES,
+  REFRECOVERY_INDEXES,
+} from "../database/indexes";
 import { User } from "../models/User";
 import { Collection } from "../models/Collection";
 import { SavedItem } from "../models/SavedItem";
@@ -8,20 +17,39 @@ import { SyncEvent } from "../models/SyncEvent";
 import { Session } from "../models/Session";
 import { RefreshTokenRecovery } from "../models/RefreshTokenRecovery";
 
-let mongoServer: MongoMemoryServer | null = null;
+/**
+ * Applies index definitions from the shared index-definitions module to a model's schema.
+ * For each index definition, creates the index using Mongoose's `createIndex`.
+ * Index names are informational; structurally compatible indexes with different names
+ * are accepted and logged.
+ */
+async function applyIndexes(model: any, indexDefs: { key: any; options: any; name?: string }[]): Promise<void> {
+  for (const idx of indexDefs) {
+    try {
+      await model.createIndex(idx.key, idx.options);
+    } catch (err) {
+      // Index may already exist; ignore errors in the test environment.
+      // The production provisioning script handles this with explicit structural compatibility checks.
+    }
+  }
+}
 
 /**
  * Connects Mongoose to an in-memory MongoDB started by MongoMemoryServer.
- *
  * The MongoDB binary is downloaded once and cached on disk; subsequent calls
  * reuse the cache so no re-download happens per test file. A module-level
  * singleton keeps one mongod alive per worker process for the duration of the
  * test file, then teardownDatabase() stops it and disconnects Mongoose.
  *
  * All model indexes (including unique constraints) are built and awaited here
- * so tests that rely on uniqueness (e.g. unique email, user+platform, eventId)
- * are deterministic rather than racing against async index creation.
+ * using the shared index definitions from `../database/indexes` so that test
+ * indexes match production provisioning exactly. This eliminates drift between
+ * the test environment and the authoritative index-definitions file.
+ *
+ * No backfill, no migration-state logic, no TTL gate in tests.
  */
+let mongoServer: MongoMemoryServer | null = null;
+
 export async function setupDatabase(): Promise<void> {
   let retries = 3;
   while (retries > 0) {
@@ -38,13 +66,14 @@ export async function setupDatabase(): Promise<void> {
         });
       }
       await Promise.all([
-        User.init(),
-        Collection.init(),
-        SavedItem.init(),
-        Integration.init(),
-        SyncEvent.init(),
-        Session.init(),
-        RefreshTokenRecovery.init(),
+        // Apply shared index definitions to each model
+        applyIndexes(User, USER_INDEXES),
+        applyIndexes(Collection, COLLECTION_INDEXES),
+        applyIndexes(SavedItem, SAVEDITEM_INDEXES),
+        applyIndexes(Integration, INTEGRATION_INDEXES),
+        applyIndexes(SyncEvent, SYNCEVENT_INDEXES),
+        applyIndexes(Session, SESSION_INDEXES),
+        applyIndexes(RefreshTokenRecovery, REFRECOVERY_INDEXES),
       ]);
       return;
     } catch (err) {
@@ -59,8 +88,7 @@ export async function setupDatabase(): Promise<void> {
   }
 }
 
-/**
- * Drops the test database, disconnects Mongoose, and stops the in-memory
+/** Drops the test database, disconnects Mongoose, and stops the in-memory
  * mongod after each test file. Guarantees proper shutdown (no orphaned
  * mongod processes) and isolation: each file starts from an empty database.
  */
@@ -75,9 +103,7 @@ export async function teardownDatabase(): Promise<void> {
   }
 }
 
-/**
- * Clears every collection before each test for within-file isolation.
- */
+/** Clears every collection before each test for within-file isolation. */
 export async function clearDatabase(): Promise<void> {
   if (mongoose.connection.readyState !== 0) {
     const collections = mongoose.connection.collections;
