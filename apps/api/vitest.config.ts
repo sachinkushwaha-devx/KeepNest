@@ -2,6 +2,7 @@ import { defineConfig } from "vitest/config";
 
 export default defineConfig({
   mode: "test",
+  envFile: [".env.test"],
   test: {
     globals: true,
     environment: "node",

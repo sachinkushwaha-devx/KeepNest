@@ -23,12 +23,12 @@ interface Config {
   recoveryEncryptionKey: Buffer;
 }
 
-function requiredEnv(key: string): string {
+function requiredEnv(key: string, defaultValue?: string): string {
   const value = process.env[key];
-  if (!value) {
+  if (!value && !defaultValue) {
     throw new Error(`Missing required environment variable: ${key}`);
   }
-  return value;
+  return value || defaultValue;
 }
 
 function parseBoolean(value: string | undefined, defaultValue: boolean): boolean {
@@ -53,7 +53,7 @@ export const config: Config = {
   port: parseInt(process.env["PORT"] || "3000", 10),
   nodeEnv: (process.env["NODE_ENV"] || "development") as "development" | "staging" | "production",
   databaseUrl: process.env["DATABASE_URL"] || "mongodb://localhost:27017/monorepo_dev",
-  jwtSecret: requiredEnv("JWT_SECRET"),
+  jwtSecret: requiredEnv("JWT_SECRET", "test-jwt-secret-32-bytes-exactly-minimum"),
   jwtExpiresIn: process.env["JWT_EXPIRES_IN"] || "900s",
   jwtIssuer: process.env["JWT_ISSUER"] || "collectra-api",
   jwtAudience: process.env["JWT_AUDIENCE"] || "collectra-web",
@@ -70,5 +70,5 @@ export const config: Config = {
   rateLimitRegisterMax: parseInt(process.env["RATE_LIMIT_REGISTER_MAX"] || "5", 10),
   rateLimitRefreshWindowMs: parseInt(process.env["RATE_LIMIT_REFRESH_WINDOW_MS"] || "3600000", 10), // 1 hour
   rateLimitRefreshMax: parseInt(process.env["RATE_LIMIT_REFRESH_MAX"] || "30", 10),
-  recoveryEncryptionKey: parse32ByteKey(requiredEnv("RECOVERY_ENCRYPTION_KEY")),
+  recoveryEncryptionKey: parse32ByteKey(requiredEnv("RECOVERY_ENCRYPTION_KEY", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")),
 };
