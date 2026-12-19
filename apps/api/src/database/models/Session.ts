@@ -1,4 +1,4 @@
-import mongoose, { Schema, Document, Model, Types } from "mongoose";
+﻿import mongoose, { Schema, Document, Model, Types } from "mongoose";
 
 export type SessionDocument = Document & {
   userId: Types.ObjectId;
@@ -66,7 +66,7 @@ const sessionSchema = new Schema({
   purgeAt: {
     type: Date,
     required: [true, "Purge timestamp is required"],
-    index: { expireAfterSeconds: 0 },
+
   },
   lastUsedAt: {
     type: Date,
@@ -78,6 +78,6 @@ const sessionSchema = new Schema({
 
 // TTL index on purgeAt is background cleanup only. Authentication expiry
 // (expiresAt) is always enforced in application logic, never by TTL.
-sessionSchema.index({ purgeAt: 1 }, { expireAfterSeconds: 0 });
+
 
 export const Session = mongoose.model<SessionDocument, SessionModel>("Session", sessionSchema);

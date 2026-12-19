@@ -1,5 +1,9 @@
 import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
+process.env.JWT_SECRET = process.env.JWT_SECRET || "test-jwt-secret";
+process.env.FRONTEND_URL = process.env.FRONTEND_URL || "http://localhost:3000";
+process.env.RECOVERY_ENCRYPTION_KEY = process.env.RECOVERY_ENCRYPTION_KEY || "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+/* eslint-disable @typescript-eslint/no-explicit-any */
 import {
   USER_INDEXES,
   COLLECTION_INDEXES,
@@ -16,8 +20,6 @@ import { Integration } from "../models/Integration";
 import { SyncEvent } from "../models/SyncEvent";
 import { Session } from "../models/Session";
 import { RefreshTokenRecovery } from "../models/RefreshTokenRecovery";
-
-/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Applies index definitions from the shared index-definitions module to a model's schema.
  * For each index definition, creates the index using Mongoose's `createIndex`.
@@ -26,6 +28,11 @@ import { RefreshTokenRecovery } from "../models/RefreshTokenRecovery";
  */
 async function applyIndexes(model: any, indexDefs: { key: any; options: any; name?: string }[]): Promise<void> {
   for (const idx of indexDefs) {
+    // Skip ttlGated indexes — these are exclusively created by the verified
+    // Stage 2 provisioning path (provisionSessionTtl), never by normal setup.
+    if (idx.options?.ttlGated) {
+      continue;
+    }
     try {
       const createOptions: { name?: string; [key: string]: any } = { ...idx.options };
       if (idx.name) {
