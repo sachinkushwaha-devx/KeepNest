@@ -27,11 +27,11 @@ describe("Token Service", () => {
   });
 
   it("should reject token with wrong algorithm", async () => {
-    const { SignJWT } = await import("jose");
-    const secret = new TextEncoder().encode("wrong-secret-not-32-bytes!!");
-    const badToken = await new SignJWT({ sub: userId, jti })
-      .setProtectedHeader({ alg: "none" })
-      .sign(secret);
+    // Create an unsigned JWT with alg:none header
+    const headerB64 = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+    const payloadB64 = Buffer.from(JSON.stringify({ sub: userId, jti })).toString("base64url");
+    const signatureB64 = "";
+    const badToken = `${headerB64}.${payloadB64}.${signatureB64}`;
 
     await expect(verifyAccessToken(badToken)).rejects.toThrow();
   });
