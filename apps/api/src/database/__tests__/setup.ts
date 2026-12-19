@@ -8,7 +8,7 @@ import {
   SYNCEVENT_INDEXES,
   SESSION_INDEXES,
   REFRECOVERY_INDEXES,
-} from "../database/indexes";
+} from "../indexes";
 import { User } from "../models/User";
 import { Collection } from "../models/Collection";
 import { SavedItem } from "../models/SavedItem";
@@ -17,6 +17,7 @@ import { SyncEvent } from "../models/SyncEvent";
 import { Session } from "../models/Session";
 import { RefreshTokenRecovery } from "../models/RefreshTokenRecovery";
 
+/* eslint-disable @typescript-eslint/no-explicit-any */
 /**
  * Applies index definitions from the shared index-definitions module to a model's schema.
  * For each index definition, creates the index using Mongoose's `createIndex`.
@@ -26,8 +27,12 @@ import { RefreshTokenRecovery } from "../models/RefreshTokenRecovery";
 async function applyIndexes(model: any, indexDefs: { key: any; options: any; name?: string }[]): Promise<void> {
   for (const idx of indexDefs) {
     try {
-      await model.createIndex(idx.key, idx.options);
-    } catch (err) {
+      const createOptions: { name?: string; [key: string]: any } = { ...idx.options };
+      if (idx.name) {
+        createOptions.name = idx.name;
+      }
+      await model.createIndex(idx.key, createOptions);
+    } catch {
       // Index may already exist; ignore errors in the test environment.
       // The production provisioning script handles this with explicit structural compatibility checks.
     }

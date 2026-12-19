@@ -1,18 +1,3 @@
-/**
- * Migration state foundation - durable migration status and checkpoint evidence.
- * 
- * This module provides the migration-state collection schema and model for tracking
- * migration progress, checkpoints, and verification evidence. It is strictly
- * separate from the index-provisioning and migration-lock mechanics (Issue 1).
- * 
- * Safety boundaries:
- * - Does NOT implement production migration execution or create/drop indexes.
- * - Does NOT implement the distributed migration lock (Issue 1 - unresolved fencing).
- * - Does NOT create the Session TTL index (Stage 2 only).
- * - Does NOT perform purgeAt backfills.
- * - Records checkpoints with fencingToken verification for crash recovery.
- */
-
 import mongoose, { Document, Model, Schema } from "mongoose";
 
 export interface MigrationStateDocument extends Document {
@@ -29,9 +14,9 @@ export interface MigrationStateDocument extends Document {
     allConditionsPassed: boolean;
   };
   verificationConditions: {
-    condition1: boolean; // e.g., purgeAt backfill complete
-    condition2: boolean; // e.g., retention criteria met
-    condition3: boolean; // e.g., no conflicting indexes
+    condition1: boolean;
+    condition2: boolean;
+    condition3: boolean;
     notes?: string;
   };
   createdAt: Date;
