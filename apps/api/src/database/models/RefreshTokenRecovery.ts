@@ -7,6 +7,7 @@ export type RefreshTokenRecoveryDocument = Document & {
   authTag: string;
   expiresAt: Date;
   used: boolean;
+  formatVersion?: number;  // v1 = AES-256-GCM, future versions handled per Issue 3
   createdAt: Date;
   updatedAt: Date;
 };
@@ -41,6 +42,10 @@ const recoverySchema = new Schema({
     type: Boolean,
     required: [true, "Used flag is required"],
     default: false,
+  },
+  formatVersion: {
+    type: Number,
+    default: 1, // v1 = AES-256-GCM with current envelope structure
   },
 }, {
   timestamps: true,
