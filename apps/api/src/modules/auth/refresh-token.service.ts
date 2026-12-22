@@ -159,7 +159,7 @@ function decryptTokenFromRecovery(recovery: any): string | null {
  *  5. Find the successor session B using familyId and rotatedFrom.
  *  6. Return { opaqueToken, sessionId, familyId }.
  */
-export async function recoverRefreshToken(sourceTokenHash: string): Promise<RecoverRefreshTokenResult | null> {
+async function recoverRefreshToken(sourceTokenHash: string): Promise<RecoverRefreshTokenResult | null> {
   // Step 1: Find the recovery record
   const recovery = await RefreshTokenRecovery.findOne({ sourceTokenHash }).lean();
 
