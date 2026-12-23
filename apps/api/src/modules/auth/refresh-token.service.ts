@@ -84,8 +84,7 @@ export async function rotateRefreshToken(
         revoked: false,
       },
       {
-        $set: { revoked: true },
-        $set: { revokedReason: "rotation" },
+        $set: { revoked: true, revokedReason: "rotation" },
       }
     );
 
@@ -137,7 +136,7 @@ function decryptTokenFromRecovery(recovery: any): string | null {
     const authTag = Buffer.from(recovery.authTag, "hex");
     const ciphertext = Buffer.from(encryptedHex, "hex");
 
-    const decipher = crypto.createDecipheriv(AES_256_GCM, secretKey, iv);
+    const decipher = crypto.createDecipheriv("aes-256-gcm", secretKey, iv);
     decipher.setAuthTag(authTag);
 
     let plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
@@ -159,7 +158,7 @@ function decryptTokenFromRecovery(recovery: any): string | null {
  *  5. Find the successor session B using familyId and rotatedFrom.
  *  6. Return { opaqueToken, sessionId, familyId }.
  */
-async function recoverRefreshToken(sourceTokenHash: string): Promise<RecoverRefreshTokenResult | null> {
+export async function recoverRefreshToken(sourceTokenHash: string): Promise<RecoverRefreshTokenResult | null> {
   // Step 1: Find the recovery record
   const recovery = await RefreshTokenRecovery.findOne({ sourceTokenHash }).lean();
 
