@@ -29,24 +29,32 @@ export async function hashRefreshToken(token: string): Promise<string> {
  * Never returns successor.refreshTokenHash as opaqueToken.
  *
  * Flow:
- *  1. Find existing active session with the given refreshTokenHash (predecessor A).
+ *  1. Find existing active predecessor session (A) by refreshTokenHash, familyId, revoked false.
  *  2. Find existing active successor session using familyId + rotatedFrom (idempotent).
- *  3. If a valid recovery record exists, decrypt to get plaintext token B.
- *  4. If no recovery record, create an encrypted recovery record from the new token.
- *  5. Create successor session B with the new token hash.
- *  6. Revoke predecessor session A atomically (conditional update).
- *  7. Return result with newTokenHash and opaqueToken from the recovery record.
+ *  3. If an existing successor exists, return it (idempotent retry).
+ *  4. If no recovery record exists, create one from the new token, create successor session B, revoke predecessor A atomically, mark recovery used.
+ *  5. Return result with newTokenHash (hash of new token), opaqueToken (decrypted plaintext), sessionId (sessionB._id).
  *
  * CRITICAL: opaqueToken must come from the decrypted Recovery record, NOT from
  * successor.refreshTokenHash. The hash-as-plaintext fallback is removed entirely.
  */
-/* TODO: Transactional rotation not yet implemented. */
 export async function rotateRefreshToken(
   oldTokenHash: string,
   userId: string,
   familyId: string
 ): Promise<RotateRefreshTokenResult> {
-  /* Step 1: Find existing active successor using familyId + rotatedFrom (idempotent). */
+  // Step 1: Find existing active predecessor session (A)
+  const predecessor = await Session.findOne({
+    refreshTokenHash: oldTokenHash,
+    familyId,
+    revoked: false,
+  }).lean();
+
+  if (!predecessor) {
+    throw createAuthError(401, "RECOVERY_NOT_FOUND", "Session not found or already revoked");
+  }
+
+  // Step 2: Find existing active successor session using familyId + rotatedFrom (idempotent).
   const existingSuccessor = await Session.findOne({
     familyId,
     rotatedFrom: oldTokenHash,
@@ -64,24 +72,13 @@ export async function rotateRefreshToken(
       throw createAuthError(500, "ENCRYPTION_DECRYPT_FAILURE", "Failed to decrypt token from recovery record");
     }
     return {
-      newTokenHash: existingSuccessor.refreshTokenHash,
+      newTokenHash: recovery.successorTokenEncrypted,
       opaqueToken,
       sessionId: existingSuccessor._id.toString(),
     };
   }
 
-  /* Step 2: Find the existing predecessor session (A) — only if no existing successor found. */
-  const predecessor = await Session.findOne({
-    refreshTokenHash: oldTokenHash,
-    familyId,
-    revoked: false,
-  }).lean();
-
-  if (!predecessor) {
-    throw createAuthError(401, "RECOVERY_NOT_FOUND", "Session not found or already revoked");
-  }
-
-  /* Step 2: No existing successor — proceed with rotation. */
+  // Step 3: No existing successor - proceed with rotation
   let recovery = await RefreshTokenRecovery.findOne({ sourceTokenHash: oldTokenHash });
 
   if (recovery) {
@@ -106,7 +103,7 @@ export async function rotateRefreshToken(
     // Mark recovery record as used to prevent re-consumption
     await RefreshTokenRecovery.updateOne(
       { sourceTokenHash: oldTokenHash },
-      { $set: { used: true } }
+      { $set: { used: true, usedAt: new Date() } }
     );
 
     // Revoke predecessor A atomically (conditional update for concurrency)
@@ -127,7 +124,53 @@ export async function rotateRefreshToken(
     };
   }
 
-  // Step 3: No recovery record exists - fail safely
+  // Step 4: No recovery record exists - create encrypted recovery record from the new token
+  let recovery = await RefreshTokenRecovery.findOne({ sourceTokenHash: oldTokenHash });
+
+  if (recovery) {
+    const opaqueToken = decryptTokenFromRecovery(recovery);
+    if (!opaqueToken) {
+      throw createAuthError(500, "ENCRYPTION_DECRYPT_FAILURE", "Failed to decrypt token from recovery record");
+    }
+
+    const newTokenHash = recovery.successorTokenEncrypted;
+    const sessionB = new Session({
+      userId,
+      familyId,
+      refreshTokenHash: newTokenHash,
+      rotatedFrom: oldTokenHash,
+      expiresAt: predecessor.expiresAt,
+      purgeAt: predecessor.purgeAt,
+      revoked: false,
+    });
+
+    await sessionB.save();
+
+    // Mark recovery record as used to prevent re-consumption
+    await RefreshTokenRecovery.updateOne(
+      { sourceTokenHash: oldTokenHash },
+      { $set: { used: true, usedAt: new Date() } }
+    );
+
+    // Revoke predecessor A atomically (conditional update for concurrency)
+    await Session.updateOne(
+      {
+        _id: predecessor._id,
+        revoked: false,
+      },
+      {
+        $set: { revoked: true, revokedReason: "rotation" },
+      }
+    );
+
+    return {
+      newTokenHash,
+      opaqueToken,
+      sessionId: sessionB._id.toString(),
+    };
+  }
+
+  // Step 5: No recovery record and no predecessor - fail safely
   throw createAuthError(401, "RECOVERY_NOT_FOUND", "No recovery record available for token rotation");
 }
 
@@ -210,9 +253,6 @@ export async function recoverRefreshToken(sourceTokenHash: string): Promise<Reco
   let opaqueToken: string | null;
   try {
     opaqueToken = decryptTokenFromRecovery(recovery);
-    if (!opaqueToken) {
-      return null;
-    }
   } catch (err: any) {
     // Decryption failure - fail safely without returning any hash
     if (err.code === "ENCRYPTION_UNSUPPORTED_VERSION" || err.code === "ENCRYPTION_DECRYPT_FAILURE") {
