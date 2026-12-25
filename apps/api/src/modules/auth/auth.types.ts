@@ -26,3 +26,15 @@ export function createAuthError(statusCode: number, code: string, message: strin
   err.code = code;
   return err;
 }
+
+export interface RotateRefreshTokenResult {
+  newTokenHash: string;
+  opaqueToken: string;
+  sessionId: string;
+}
+
+export interface RecoverRefreshTokenResult {
+  opaqueToken: string;
+  sessionId: string;
+  familyId: string;
+}

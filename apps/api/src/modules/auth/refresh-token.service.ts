@@ -1,3 +1,28 @@
+import argon2 from "argon2";
+import { Session, RefreshTokenRecovery } from "../../database";
+import { config } from "../../config";
+import {
+  createAuthError,
+  RotateRefreshTokenResult,
+  RecoverRefreshTokenResult,
+} from "./auth.types";
+
+const crypto = require("crypto");
+
+/**
+ * Generate a random opaque refresh token.
+ */
+export function generateRefreshToken(): string {
+  return crypto.randomBytes(32).toString("base64url");
+}
+
+/**
+ * Hash a refresh token using argon2.
+ */
+export async function hashRefreshToken(token: string): Promise<string> {
+  return argon2.hash(token, { type: argon2.argon2id });
+}
+
 /**
  * Rotate a refresh token: revoke the old session (A) and create a new successor session (B).
  * Family idempotency: uses familyId + rotatedFrom to find existing successor.
@@ -15,23 +40,13 @@
  * CRITICAL: opaqueToken must come from the decrypted Recovery record, NOT from
  * successor.refreshTokenHash. The hash-as-plaintext fallback is removed entirely.
  */
+/* TODO: Transactional rotation not yet implemented. */
 export async function rotateRefreshToken(
   oldTokenHash: string,
   userId: string,
   familyId: string
 ): Promise<RotateRefreshTokenResult> {
-  // Step 1: Find the existing predecessor session (A)
-  const predecessor = await Session.findOne({
-    refreshTokenHash: oldTokenHash,
-    familyId,
-    revoked: false,
-  }).lean();
-
-  if (!predecessor) {
-    throw createAuthError(401, "RECOVERY_NOT_FOUND", "Session not found or already revoked");
-  }
-
-  // Step 2: Find existing active successor using familyId + rotatedFrom (idempotent)
+  /* Step 1: Find existing active successor using familyId + rotatedFrom (idempotent). */
   const existingSuccessor = await Session.findOne({
     familyId,
     rotatedFrom: oldTokenHash,
@@ -49,13 +64,24 @@ export async function rotateRefreshToken(
       throw createAuthError(500, "ENCRYPTION_DECRYPT_FAILURE", "Failed to decrypt token from recovery record");
     }
     return {
-      newTokenHash: recovery.successorTokenEncrypted,
+      newTokenHash: existingSuccessor.refreshTokenHash,
       opaqueToken,
       sessionId: existingSuccessor._id.toString(),
     };
   }
 
-  // Step 3: No existing successor - proceed with rotation
+  /* Step 2: Find the existing predecessor session (A) — only if no existing successor found. */
+  const predecessor = await Session.findOne({
+    refreshTokenHash: oldTokenHash,
+    familyId,
+    revoked: false,
+  }).lean();
+
+  if (!predecessor) {
+    throw createAuthError(401, "RECOVERY_NOT_FOUND", "Session not found or already revoked");
+  }
+
+  /* Step 2: No existing successor — proceed with rotation. */
   let recovery = await RefreshTokenRecovery.findOne({ sourceTokenHash: oldTokenHash });
 
   if (recovery) {
@@ -77,6 +103,12 @@ export async function rotateRefreshToken(
 
     await sessionB.save();
 
+    // Mark recovery record as used to prevent re-consumption
+    await RefreshTokenRecovery.updateOne(
+      { sourceTokenHash: oldTokenHash },
+      { $set: { used: true } }
+    );
+
     // Revoke predecessor A atomically (conditional update for concurrency)
     await Session.updateOne(
       {
@@ -95,7 +127,7 @@ export async function rotateRefreshToken(
     };
   }
 
-  // Step 3b: No recovery record exists - fail safely
+  // Step 3: No recovery record exists - fail safely
   throw createAuthError(401, "RECOVERY_NOT_FOUND", "No recovery record available for token rotation");
 }
 
@@ -145,6 +177,8 @@ function decryptTokenFromRecovery(recovery: any): string | null {
   } catch (err: any) {
     throw createAuthError(500, "ENCRYPTION_DECRYPT_FAILURE", "Failed to decrypt recovery token");
   }
+}
+
 /**
  * Recover a lost refresh token response using the source token hash.
  * Retrieves the plaintext token B from the encrypted Recovery record.
@@ -173,9 +207,12 @@ export async function recoverRefreshToken(sourceTokenHash: string): Promise<Reco
   }
 
   // Step 2: Verify formatVersion and decrypt
-  let opaqueToken: string;
+  let opaqueToken: string | null;
   try {
     opaqueToken = decryptTokenFromRecovery(recovery);
+    if (!opaqueToken) {
+      return null;
+    }
   } catch (err: any) {
     // Decryption failure - fail safely without returning any hash
     if (err.code === "ENCRYPTION_UNSUPPORTED_VERSION" || err.code === "ENCRYPTION_DECRYPT_FAILURE") {
@@ -192,7 +229,6 @@ export async function recoverRefreshToken(sourceTokenHash: string): Promise<Reco
 
   // Step 4: Find the successor session B
   const successor = await Session.findOne({
-    familyId: recovery.familyId || "",
     rotatedFrom: sourceTokenHash,
     revoked: false,
   }).lean();
@@ -206,5 +242,4 @@ export async function recoverRefreshToken(sourceTokenHash: string): Promise<Reco
     sessionId: successor._id.toString(),
     familyId: successor.familyId,
   };
-}
 }
