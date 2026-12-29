@@ -210,11 +210,12 @@ describe("Refresh Token Service", () => {
       revoked: false,
     });
 
-    await rotateRefreshToken(hashA, testUser.toString(), familyId);
+    const result1 = await rotateRefreshToken(hashA, testUser.toString(), familyId);
 
-    await expect(
-      rotateRefreshToken(hashA, testUser.toString(), familyId)
-    ).rejects.toThrow();
+    // Second call is idempotent: returns existing successor instead of creating a duplicate
+    const result2 = await rotateRefreshToken(hashA, testUser.toString(), familyId);
+    expect(result2.sessionId).toBe(result1.sessionId);
+    expect(result2.opaqueToken).toBe(result1.opaqueToken);
 
     const successors = await Session.find({
       familyId,

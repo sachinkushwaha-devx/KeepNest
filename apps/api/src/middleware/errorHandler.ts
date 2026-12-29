@@ -6,6 +6,8 @@ export function errorHandler(
   res: Response,
   _next: NextFunction
 ): void {
-  console.error("Error:", err.message);
-  res.status(500).json({ error: "Internal Server Error" });
+  const authErr = err as { statusCode?: number; code?: string; message: string };
+  const statusCode = authErr.statusCode || 500;
+  console.error(`Error [${authErr.code ?? "UNKNOWN"}]:`, err.message);
+  res.status(statusCode).json({ error: authErr.code ?? "INTERNAL_SERVER_ERROR", message: statusCode < 500 ? err.message : "Internal Server Error" });
 }

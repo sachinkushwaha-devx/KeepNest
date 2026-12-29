@@ -4,6 +4,8 @@ import cors from "cors";
 import rateLimit from "express-rate-limit";
 import { healthRouter } from "./routes/v1/health";
 import { authRouter } from "./routes/v1";
+import { collectionsRouter } from "./modules/collections/collections.router";
+import { savedItemsRouter } from "./modules/saved-items/saved-items.router";
 import { config } from "./config";
 
 export function createApp(): Application {
@@ -33,6 +35,12 @@ export function createApp(): Application {
 
   // Auth routes under /api/v1/auth
   app.use("/api/v1/auth", authRouter);
+
+  // Collections routes under /api/v1/collections
+  app.use("/api/v1/collections", collectionsRouter);
+
+  // Saved items routes under /api/v1/saved-items
+  app.use("/api/v1/saved-items", savedItemsRouter);
 
   // 404 handler
   app.use((_req, res) => {

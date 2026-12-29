@@ -1,4 +1,5 @@
-import argon2 from "argon2";
+﻿import argon2 from "argon2";
+import mongoose from "mongoose";
 import { Session, RefreshTokenRecovery } from "../../database";
 import { config } from "../../config";
 import {
@@ -8,6 +9,40 @@ import {
 } from "./auth.types";
 
 const crypto = require("crypto");
+
+/**
+ * Encrypt a plaintext refresh token using AES-256-GCM with AAD.
+ * Returns { ciphertextHex, ivHex, authTagHex }.
+ */
+function encryptTokenForRecovery(plaintextToken: string): {
+  ciphertextHex: string;
+  ivHex: string;
+  authTagHex: string;
+} {
+  const secretKey = config.recoveryEncryptionKey;
+  if (!secretKey || secretKey.length !== 32) {
+    throw createAuthError(500, "CONFIG_INVALID_KEY", "Invalid recovery encryption key");
+  }
+
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv("aes-256-gcm", secretKey, iv);
+
+  // AAD: bind the ciphertext to the format version and key purpose
+  const aad = Buffer.from("collectra-recovery-v1", "utf8");
+  cipher.setAAD(aad);
+
+  const ciphertext = Buffer.concat([
+    cipher.update(Buffer.from(plaintextToken, "utf8")),
+    cipher.final(),
+  ]);
+  const authTag = cipher.getAuthTag();
+
+  return {
+    ciphertextHex: ciphertext.toString("hex"),
+    ivHex: iv.toString("hex"),
+    authTagHex: authTag.toString("hex"),
+  };
+}
 
 /**
  * Generate a random opaque refresh token.
@@ -32,146 +67,155 @@ export async function hashRefreshToken(token: string): Promise<string> {
  *  1. Find existing active predecessor session (A) by refreshTokenHash, familyId, revoked false.
  *  2. Find existing active successor session using familyId + rotatedFrom (idempotent).
  *  3. If an existing successor exists, return it (idempotent retry).
- *  4. If no recovery record exists, create one from the new token, create successor session B, revoke predecessor A atomically, mark recovery used.
- *  5. Return result with newTokenHash (hash of new token), opaqueToken (decrypted plaintext), sessionId (sessionB._id).
+ *  4. Generate new token B, hash it, encrypt it, create recovery record, create successor session B,
+ *     revoke predecessor A â€” all atomically in a transaction.
+ *  5. Return result with newTokenHash (hash of new token), opaqueToken (plaintext token B),
+ *     sessionId (sessionB._id).
  *
- * CRITICAL: opaqueToken must come from the decrypted Recovery record, NOT from
- * successor.refreshTokenHash. The hash-as-plaintext fallback is removed entirely.
+ * CRITICAL: opaqueToken must be the plaintext token B, NOT successor.refreshTokenHash.
+ * newTokenHash must be the argon2 hash of token B, NOT the encrypted ciphertext.
+ *
+ * Transaction retry behavior:
+ *   - TransientTransactionError: retry the entire transaction.
+ *   - UnknownTransactionCommitResult: retry commit only.
  */
 export async function rotateRefreshToken(
   oldTokenHash: string,
   userId: string,
   familyId: string
 ): Promise<RotateRefreshTokenResult> {
-  // Step 1: Find existing active predecessor session (A)
-  const predecessor = await Session.findOne({
-    refreshTokenHash: oldTokenHash,
-    familyId,
-    revoked: false,
-  }).lean();
+  const session = await mongoose.startSession();
 
-  if (!predecessor) {
-    throw createAuthError(401, "RECOVERY_NOT_FOUND", "Session not found or already revoked");
-  }
-
-  // Step 2: Find existing active successor session using familyId + rotatedFrom (idempotent).
-  const existingSuccessor = await Session.findOne({
-    familyId,
-    rotatedFrom: oldTokenHash,
-    revoked: false,
-  }).lean();
-
-  if (existingSuccessor) {
-    // Idempotent: already rotated, return the existing successor
-    const recovery = await RefreshTokenRecovery.findOne({ sourceTokenHash: oldTokenHash });
-    if (!recovery || recovery.used) {
-      throw createAuthError(401, "RECOVERY_NOT_FOUND", "Recovery record unavailable or consumed");
-    }
-    const opaqueToken = decryptTokenFromRecovery(recovery);
-    if (!opaqueToken) {
-      throw createAuthError(500, "ENCRYPTION_DECRYPT_FAILURE", "Failed to decrypt token from recovery record");
-    }
-    return {
-      newTokenHash: recovery.successorTokenEncrypted,
-      opaqueToken,
-      sessionId: existingSuccessor._id.toString(),
-    };
-  }
-
-  // Step 3: No existing successor - proceed with rotation
-  let recovery = await RefreshTokenRecovery.findOne({ sourceTokenHash: oldTokenHash });
-
-  if (recovery) {
-    const opaqueToken = decryptTokenFromRecovery(recovery);
-    if (!opaqueToken) {
-      throw createAuthError(500, "ENCRYPTION_DECRYPT_FAILURE", "Failed to decrypt token from recovery record");
-    }
-
-    const newTokenHash = recovery.successorTokenEncrypted;
-    const sessionB = new Session({
-      userId,
-      familyId,
-      refreshTokenHash: newTokenHash,
-      rotatedFrom: oldTokenHash,
-      expiresAt: predecessor.expiresAt,
-      purgeAt: predecessor.purgeAt,
-      revoked: false,
-    });
-
-    await sessionB.save();
-
-    // Mark recovery record as used to prevent re-consumption
-    await RefreshTokenRecovery.updateOne(
-      { sourceTokenHash: oldTokenHash },
-      { $set: { used: true, usedAt: new Date() } }
-    );
-
-    // Revoke predecessor A atomically (conditional update for concurrency)
-    await Session.updateOne(
-      {
-        _id: predecessor._id,
+  // Helper: run the full rotation logic inside a transaction with retry logic.
+  async function runRotation(): Promise<RotateRefreshTokenResult> {
+    return await session.withTransaction(async () => {
+      // Step 0: Check for existing successor first (idempotent retry case).
+      // A previous rotation may have already revoked the predecessor, so we
+      // must check for an existing successor before requiring the predecessor.
+      const existingSuccessor = await Session.findOne({
+        familyId,
+        rotatedFrom: oldTokenHash,
         revoked: false,
-      },
-      {
-        $set: { revoked: true, revokedReason: "rotation" },
+      }).session(session).lean();
+
+      if (existingSuccessor) {
+        // Idempotent: already rotated, return the existing successor
+        const recovery = await RefreshTokenRecovery.findOne({
+          sourceTokenHash: oldTokenHash,
+        }).session(session);
+        if (!recovery || recovery.used) {
+          throw createAuthError(401, "RECOVERY_NOT_FOUND", "Recovery record unavailable or consumed");
+        }
+        const opaqueToken = decryptTokenFromRecovery(recovery);
+        if (!opaqueToken) {
+          throw createAuthError(500, "ENCRYPTION_DECRYPT_FAILURE", "Failed to decrypt token from recovery record");
+        }
+        return {
+          newTokenHash: existingSuccessor.refreshTokenHash,
+          opaqueToken,
+          sessionId: existingSuccessor._id.toString(),
+        };
       }
-    );
 
-    return {
-      newTokenHash,
-      opaqueToken,
-      sessionId: sessionB._id.toString(),
-    };
-  }
-
-  // Step 4: No recovery record exists - create encrypted recovery record from the new token
-  let recovery = await RefreshTokenRecovery.findOne({ sourceTokenHash: oldTokenHash });
-
-  if (recovery) {
-    const opaqueToken = decryptTokenFromRecovery(recovery);
-    if (!opaqueToken) {
-      throw createAuthError(500, "ENCRYPTION_DECRYPT_FAILURE", "Failed to decrypt token from recovery record");
-    }
-
-    const newTokenHash = recovery.successorTokenEncrypted;
-    const sessionB = new Session({
-      userId,
-      familyId,
-      refreshTokenHash: newTokenHash,
-      rotatedFrom: oldTokenHash,
-      expiresAt: predecessor.expiresAt,
-      purgeAt: predecessor.purgeAt,
-      revoked: false,
-    });
-
-    await sessionB.save();
-
-    // Mark recovery record as used to prevent re-consumption
-    await RefreshTokenRecovery.updateOne(
-      { sourceTokenHash: oldTokenHash },
-      { $set: { used: true, usedAt: new Date() } }
-    );
-
-    // Revoke predecessor A atomically (conditional update for concurrency)
-    await Session.updateOne(
-      {
-        _id: predecessor._id,
+      // Step 1: Find existing active predecessor session (A)
+      const predecessor = await Session.findOne({
+        refreshTokenHash: oldTokenHash,
+        familyId,
         revoked: false,
-      },
-      {
-        $set: { revoked: true, revokedReason: "rotation" },
-      }
-    );
+      }).session(session).lean();
 
-    return {
-      newTokenHash,
-      opaqueToken,
-      sessionId: sessionB._id.toString(),
-    };
+      if (!predecessor) {
+        throw createAuthError(401, "RECOVERY_NOT_FOUND", "Session not found or already revoked");
+      }
+
+      // Step 1b: Check predecessor expiry
+      if (predecessor.expiresAt && predecessor.expiresAt <= new Date()) {
+        throw createAuthError(401, "EXPIRED_SESSION", "Session has expired");
+      }
+
+      // Step 2: No existing successor - generate new token B and rotate atomically
+      const opaqueToken = generateRefreshToken();
+      const newTokenHash = await hashRefreshToken(opaqueToken);
+
+      // Encrypt the plaintext token B for the recovery record
+      const encrypted = encryptTokenForRecovery(opaqueToken);
+
+      // Create recovery record (sourceTokenHash = old token hash A)
+      const recoveryRecord = new RefreshTokenRecovery({
+        sourceTokenHash: oldTokenHash,
+        successorTokenEncrypted: encrypted.ciphertextHex,
+        iv: encrypted.ivHex,
+        authTag: encrypted.authTagHex,
+        expiresAt: new Date(Date.now() + config.recoveryWindowSeconds * 1000),
+        used: false,
+        formatVersion: 1,
+      });
+      await recoveryRecord.save({ session });
+
+      // Create successor session B
+      const sessionB = new Session({
+        userId,
+        familyId,
+        refreshTokenHash: newTokenHash,
+        rotatedFrom: oldTokenHash,
+        expiresAt: predecessor.expiresAt,
+        purgeAt: predecessor.purgeAt,
+        revoked: false,
+      });
+      await sessionB.save({ session });
+
+      // Revoke predecessor A atomically (conditional update for concurrency safety)
+      const revokeResult = await Session.updateOne(
+        {
+          _id: predecessor._id,
+          revoked: false,
+        },
+        {
+          $set: { revoked: true, revokedReason: "rotation" },
+        }
+      ).session(session);
+
+      if (revokeResult.matchedCount === 0) {
+        // Predecessor was already revoked by a concurrent request â€” abort
+        throw createAuthError(
+          409,
+          "CONFLICT",
+          "Predecessor session already revoked by concurrent rotation"
+        );
+      }
+
+      return {
+        newTokenHash,
+        opaqueToken,
+        sessionId: sessionB._id.toString(),
+      };
+    });
   }
 
-  // Step 5: No recovery record and no predecessor - fail safely
-  throw createAuthError(401, "RECOVERY_NOT_FOUND", "No recovery record available for token rotation");
+  // Execute with transaction retry logic.
+  let lastError: unknown = null;
+  const maxRetries = 3;
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    try {
+      return await runRotation();
+    } catch (err: any) {
+      lastError = err;
+      const errorName = err?.name ?? "";
+
+      // TransientTransactionError: retry the entire transaction
+      if (errorName === "TransientTransactionError") {
+        continue;
+      }
+      // UnknownTransactionCommitResult: retry commit only (the transaction may have committed)
+      if (errorName === "UnknownTransactionCommitResult") {
+        continue;
+      }
+      // Non-transient errors: do not retry
+      throw err;
+    }
+  }
+
+  throw lastError;
 }
 
 /**
@@ -203,8 +247,6 @@ function decryptTokenFromRecovery(recovery: any): string | null {
     throw createAuthError(500, "CONFIG_INVALID_KEY", "Invalid recovery encryption key");
   }
 
-  const crypto = require("crypto");
-
   try {
     const encryptedHex = recovery.successorTokenEncrypted;
     const iv = Buffer.from(recovery.iv, "hex");
@@ -213,6 +255,10 @@ function decryptTokenFromRecovery(recovery: any): string | null {
 
     const decipher = crypto.createDecipheriv("aes-256-gcm", secretKey, iv);
     decipher.setAuthTag(authTag);
+
+    // AAD must match exactly what was set during encryption
+    const aad = Buffer.from("collectra-recovery-v1", "utf8");
+    decipher.setAAD(aad);
 
     let plaintext = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
 
@@ -231,9 +277,14 @@ function decryptTokenFromRecovery(recovery: any): string | null {
  *  1. Find the Recovery record by sourceTokenHash (the old hash A).
  *  2. If no record or used, return null (graceful failure, no hash returned).
  *  3. Verify formatVersion and decrypt to get plaintext token B.
- *  4. Mark the recovery record as used (idempotent guard).
- *  5. Find the successor session B using familyId and rotatedFrom.
- *  6. Return { opaqueToken, sessionId, familyId }.
+ *  4. Find the successor session B using familyId and rotatedFrom.
+ *  5. If no successor session, return null.
+ *  6. Atomically mark the recovery record as used (used: false guard).
+ *  7. Return { opaqueToken, sessionId, familyId }.
+ *
+ * Atomicity: the successor session is located before the recovery record is
+ * marked as consumed. The `used: false` guard ensures concurrent consumers
+ * cannot both succeed â€” exactly one will mark it used and return the token.
  */
 export async function recoverRefreshToken(sourceTokenHash: string): Promise<RecoverRefreshTokenResult | null> {
   // Step 1: Find the recovery record
@@ -261,19 +312,33 @@ export async function recoverRefreshToken(sourceTokenHash: string): Promise<Reco
     throw err;
   }
 
-  // Step 3: Mark the recovery record as used (idempotent guard)
-  await RefreshTokenRecovery.updateOne(
-    { sourceTokenHash, used: false },
-    { $set: { used: true, usedAt: new Date() } }
-  );
+  if (!opaqueToken) {
+    return null;
+  }
 
-  // Step 4: Find the successor session B
+  // Step 2b: Check recovery record expiry
+  if (recovery.expiresAt && recovery.expiresAt <= new Date()) {
+    return null;
+  }
+
+  // Step 3: Find the successor session B before marking recovery as used
   const successor = await Session.findOne({
     rotatedFrom: sourceTokenHash,
     revoked: false,
   }).lean();
 
   if (!successor) {
+    return null;
+  }
+
+  // Step 4: Mark the recovery record as used (idempotent guard: only if not already used)
+  const markResult = await RefreshTokenRecovery.updateOne(
+    { sourceTokenHash, used: false },
+    { $set: { used: true, usedAt: new Date() } }
+  );
+
+  if (markResult.matchedCount === 0) {
+    // Another request consumed it first - return null gracefully
     return null;
   }
 

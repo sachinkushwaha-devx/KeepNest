@@ -1,5 +1,6 @@
 import { createApp } from "./app";
 import { connectDatabase, disconnectDatabase } from "./database/connection";
+import { runPurgeAtMigration } from "./database/migrations";
 import type { Application } from "express";
 
 const PORT = parseInt(process.env["PORT"] || "3000", 10);
@@ -10,6 +11,10 @@ let server: ReturnType<Application["listen"]> | null = null;
 async function startServer() {
   // Connect to database before starting the HTTP server
   await connectDatabase();
+
+  // Provision Session TTL index during production startup
+  // The migration pipeline ensures data integrity before enabling TTL cleanup
+  await runPurgeAtMigration();
 
   app = createApp();
 
