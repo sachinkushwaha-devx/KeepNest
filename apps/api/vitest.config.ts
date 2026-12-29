@@ -6,6 +6,7 @@ export default defineConfig({
     globals: true,
     environment: "node",
     env: {
+      DATABASE_URL: "mongodb://127.0.0.1:27017/test",
       JWT_SECRET: "test-jwt-secret-32-bytes-exactly-minimum",
       RECOVERY_ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000",
       FRONTEND_URL: "http://localhost:5173",
