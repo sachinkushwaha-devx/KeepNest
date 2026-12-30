@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../hooks/useAuth";
+import { useAuthValue } from "../hooks/useAuth_fixed";
 import { useToast } from "../hooks/useToast";
 
 const RegisterPage: React.FC = () => {
@@ -8,7 +8,7 @@ const RegisterPage: React.FC = () => {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
-  const { register } = useAuth();
+  const { register } = useAuthValue();
   const { showToast } = useToast();
   const navigate = useNavigate();
 

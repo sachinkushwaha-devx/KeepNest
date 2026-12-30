@@ -1,12 +1,23 @@
 import React, { useEffect } from "react";
 import { BrowserRouter as Router, Routes, Route, useNavigate, useLocation } from "react-router-dom";
-import { useAuth } from "./hooks/useAuth";
+import { useAuthValue } from "./hooks/useAuth_fixed";
 import "./styles/index.css";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
+import Dashboard from "./components/Dashboard";
+import { CollectionsPage } from "./pages/CollectionsPage";
+import { SavedItemsPage } from "./pages/SavedItemsPage";
+import { SettingsPage } from "./pages/SettingsPage";
 
 const App: React.FC = () => {
-  const { user, isLoading, isAuthenticated, login, logout, refreshSession } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isLoading,
+    login,
+    logout,
+    refreshSession,
+  } = useAuthValue();
   const navigate = useNavigate();
   const location = useLocation();
 

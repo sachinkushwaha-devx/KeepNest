@@ -1,11 +1,20 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useAuthValue } from "../hooks/useAuth_fixed";
+import useToast from "../hooks/useToast";
 import { collections } from "../../api";
-import { useToast } from "../hooks/useToast";
-import { useAuth } from "../hooks/useAuth";
 
 const Dashboard: React.FC = () => {
-  const { user, isAuthenticated } = useAuth();
+  const {
+    user,
+    isAuthenticated,
+    isLoading,
+    login,
+    register,
+    logout,
+    refreshSession,
+    checkAuth,
+  } = useAuthValue();
   const navigate = useNavigate();
   const [collections, setCollections] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -29,7 +38,7 @@ const Dashboard: React.FC = () => {
     };
 
     if (isAuthenticated) loadCollections();
-  }, [isAuthenticated, navigate]);
+  }, [isAuthenticated]);
 
   const handleCreateCollection = async (collectionData: {
     name: string;
