@@ -1,20 +1,19 @@
 import React, { useEffect } from "react";
-import { BrowserRouter as Router, Routes, Route, useNavigate, useLocation } from "react-router-dom";
+import { BrowserRouter as Router, Routes, Route, useNavigate, useLocation, Navigate } from "react-router-dom";
 import { useAuthValue } from "./hooks/useAuth_fixed";
 import "./styles/index.css";
 import LoginPage from "./pages/LoginPage";
 import RegisterPage from "./pages/RegisterPage";
 import Dashboard from "./components/Dashboard";
-import { CollectionsPage } from "./pages/CollectionsPage";
-import { SavedItemsPage } from "./pages/SavedItemsPage";
-import { SettingsPage } from "./pages/SettingsPage";
+import CollectionsPage from "./pages/CollectionsPage";
+import SavedItemsPage from "./pages/SavedItemsPage";
+import SettingsPage from "./pages/SettingsPage";
 
 const App: React.FC = () => {
   const {
     user,
     isAuthenticated,
     isLoading,
-    login,
     logout,
     refreshSession,
   } = useAuthValue();
@@ -23,10 +22,10 @@ const App: React.FC = () => {
 
   // Restore session after page reload / page navigation
   useEffect(() => {
-    refreshSession().then((auth) => {
-      if (auth && !isAuthenticated) {
+    refreshSession().then((result) => {
+      if (result.success && !isAuthenticated) {
         navigate("/dashboard", { replace: true });
-      } else if (!auth && isAuthenticated) {
+      } else if (!result.success && isAuthenticated) {
         navigate("/login", { replace: true });
       }
     });

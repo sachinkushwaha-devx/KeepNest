@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthValue } from "../hooks/useAuth_fixed";
-import { useToast } from "../hooks/useToast";
+import useToast from "../hooks/useToast";
 
 const RegisterPage: React.FC = () => {
   const [name, setName] = useState("");

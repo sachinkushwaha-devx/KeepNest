@@ -2,18 +2,15 @@ import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthValue } from "../hooks/useAuth_fixed";
 import useToast from "../hooks/useToast";
-import { collections } from "../../api";
+import { collections } from "../api/apiClient";
 
 const Dashboard: React.FC = () => {
   const {
     user,
     isAuthenticated,
     isLoading,
-    login,
-    register,
     logout,
     refreshSession,
-    checkAuth,
   } = useAuthValue();
   const navigate = useNavigate();
   const [collections, setCollections] = useState<any[]>([]);

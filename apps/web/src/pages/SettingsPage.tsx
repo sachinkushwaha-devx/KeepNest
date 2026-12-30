@@ -1,7 +1,7 @@
 import React from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../hooks/useAuth_fixed";
-import { useToast } from "../hooks/useToast";
+import { useAuthValue } from "../hooks/useAuth_fixed";
+import useToast from "../hooks/useToast";
 
 const SettingsPage: React.FC = () => {
   const { logout, logoutAll, user, isAuthenticated } = useAuth();

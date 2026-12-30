@@ -1,4 +1,4 @@
-import { create } from 'zustand/middleware/persist';
+import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import api from '../api/apiClient';
 import { loginSchema, registerSchema } from '@monorepo/api/src/modules/auth/auth.validation';

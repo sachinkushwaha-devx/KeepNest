@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { useAuth } from "../hooks/useAuth_fixed";
-import { useToast } from "../hooks/useToast";
-import { collections } from "../../api";
+import { useAuthValue } from "../hooks/useAuth_fixed";
+import useToast from "../hooks/useToast";
+import { collections } from "../api/apiClient";
 
 const CollectionsPage: React.FC = () => {
-  const { user, isAuthenticated } = useAuth();
   const navigate = useNavigate();
+  const { user, isAuthenticated } = useAuthValue();
   const [collections, setCollections] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);

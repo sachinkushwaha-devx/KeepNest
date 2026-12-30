@@ -12,43 +12,71 @@ const api = axios.create({
   },
 });
 
-// Request interceptor to attach auth context if needed
-api.interceptors.request.use(
-  (config) => config,
-  (error) => Promise.reject(error)
-);
+// Collection API methods
+export const collections = {
+  list: async (params?: { page?: number; limit?: number }) => {
+    const response = await api.get('/api/v1/collections', { params });
+    return response.data;
+  },
+  create: async (collectionData: { name: string; description?: string; icon?: string; color?: string }) => {
+    const response = await api.post('/api/v1/collections', collectionData);
+    return response.data;
+  },
+  delete: async (id: string) => {
+    await api.delete(`/api/v1/collections/${id}`);
+  },
+};
 
-// Response interceptor for consistent error handling
-api.interceptors.response.use(
-  (response) => response.data,
-  (error) => {
-    if (!error.response) {
-      // Network error
-      throw new Error("Network error. Please try again.");
-    }
+// Saved Items API methods
+export const savedItems = {
+  list: async (collectionId?: string, params?: { page?: number; limit?: number }) => {
+    const url = collectionId ? `/api/v1/collections/${collectionId}/saved-items` : `/api/v1/saved-items`;
+    const response = await api.get(url, { params });
+    return response.data;
+  },
+  create: async (itemData: {
+    title: string;
+    originalUrl: string;
+    platform: string;
+    contentType: string;
+    actionType: string;
+    captureMethod?: string;
+    description?: string;
+  }) => {
+    const response = await api.post('/api/v1/saved-items', itemData);
+    return response.data;
+  },
+  delete: async (id: string) => {
+    await api.delete(`/api/v1/saved-items/${id}`);
+  },
+  get: async (id: string) => {
+    const response = await api.get(`/api/v1/saved-items/${id}`);
+    return response.data;
+  },
+};
 
-    const { status, data } = error.response;
-
-    switch (status) {
-      case 400:
-        throw new Error(data.error || "Bad request");
-      case 401:
-        throw new Error(data.error || "Unauthorized - session expired");
-      case 403:
-        throw new Error(data.error || "Forbidden");
-      case 404:
-        throw new Error(data.error || "Not found");
-      case 409:
-        throw new Error(data.error || "Conflict");
-      case 422:
-        throw new Error(data.error || "Validation error");
-      case 500:
-        throw new Error(data.error || "Internal server error");
-      default:
-        throw new Error(data.error || `Error ${status}`);
-    }
-  }
-);
+// Auth API methods
+export const auth = {
+  login: async (email: string, password: string) => {
+    const response = await api.post('/api/v1/auth/login', { email, password });
+    return response.data;
+  },
+  register: async (name: string, email: string, password: string) => {
+    const response = await api.post('/api/v1/auth/register', { name, email, password });
+    return response.data;
+  },
+  refresh: async () => {
+    const response = await api.post('/api/v1/auth/refresh');
+    return response.data;
+  },
+  logout: async () => {
+    await api.post('/api/v1/auth/logout');
+  },
+  me: async () => {
+    const response = await api.get('/api/v1/auth/me');
+    return response.data;
+  },
+};
 
 export type { api };
 
