@@ -6,6 +6,8 @@ import { healthRouter } from "./routes/v1/health";
 import { authRouter } from "./routes/v1";
 import { collectionsRouter } from "./modules/collections/collections.router";
 import { savedItemsRouter } from "./modules/saved-items/saved-items.router";
+import { authMiddleware } from "./middleware/auth.middleware";
+import { errorHandler } from "./middleware/errorHandler";
 import { config } from "./config";
 
 export function createApp(): Application {
@@ -18,7 +20,7 @@ export function createApp(): Application {
   app.use(cors({
     origin: config.corsOrigins,
     credentials: true,
-    methods: ["GET", "POST", "OPTIONS"],
+    methods: ["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
     allowedHeaders: ["Content-Type", "Authorization", "X-CSRF-Token"],
   }));
 
@@ -36,24 +38,19 @@ export function createApp(): Application {
   // Auth routes under /api/v1/auth
   app.use("/api/v1/auth", authRouter);
 
-  // Collections routes under /api/v1/collections
-  app.use("/api/v1/collections", collectionsRouter);
+  // Collections routes under /api/v1/collections - all require authentication
+  app.use("/api/v1/collections", authMiddleware, collectionsRouter);
 
-  // Saved items routes under /api/v1/saved-items
-  app.use("/api/v1/saved-items", savedItemsRouter);
+  // Saved items routes under /api/v1/saved-items - all require authentication
+  app.use("/api/v1/saved-items", authMiddleware, savedItemsRouter);
 
   // 404 handler
   app.use((_req, res) => {
     res.status(404).json({ error: "Not Found" });
   });
 
-  // Centralized error handler
-  app.use(
-    (err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-      console.error("Unhandled error:", err.message);
-      res.status(500).json({ error: "Internal Server Error" });
-    }
-  );
+  // Centralized error handler - must be registered after all other middleware
+  app.use(errorHandler);
 
   return app;
 }

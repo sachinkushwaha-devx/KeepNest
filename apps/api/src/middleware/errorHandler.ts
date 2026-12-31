@@ -1,13 +1,64 @@
 import { Request, Response, NextFunction } from "express";
+import { z } from "zod";
+import { createAuthError } from "../modules/auth/auth.types";
 
+export interface AuthError extends Error {
+  statusCode: number;
+  code: string;
+}
+
+/**
+ * Centralized error handler that maps known error types to appropriate HTTP status codes:
+ * - Zod validation errors → 400
+ * - Auth errors (createAuthError) → their statusCode (typically 401/403/409)
+ * - Missing authentication → 401
+ * - Forbidden operations → 403
+ * - Missing resources → 404
+ * - Unexpected errors → 500 without leaking internal details
+ */
 export function errorHandler(
   err: Error,
   _req: Request,
   res: Response,
   _next: NextFunction
 ): void {
-  const authErr = err as { statusCode?: number; code?: string; message: string };
-  const statusCode = authErr.statusCode || 500;
-  console.error(`Error [${authErr.code ?? "UNKNOWN"}]:`, err.message);
-  res.status(statusCode).json({ error: authErr.code ?? "INTERNAL_SERVER_ERROR", message: statusCode < 500 ? err.message : "Internal Server Error" });
+  // Handle auth errors from createAuthError
+  if (err instanceof createAuthError) {
+    const authErr = err as AuthError;
+    console.error(`Error [${authErr.code ?? "UNKNOWN"}]:`, err.message);
+    res.status(authErr.statusCode).json({ error: authErr.code, message: authErr.message });
+    return;
+  }
+
+  // Handle Zod validation errors
+  if (err instanceof z.ZodError) {
+    console.error("Validation error:", err.message);
+    res.status(400).json({ error: "VALIDATION_ERROR", message: "Invalid input" });
+    return;
+  }
+
+  // Handle generic auth errors (missing/invalid token)
+  if (err.message?.includes("No access token") || err.message?.includes("Invalid access token")) {
+    console.error("Auth error:", err.message);
+    res.status(401).json({ error: "INVALID_ACCESS_TOKEN", message: err.message });
+    return;
+  }
+
+  // Handle 404 Not Found
+  if (err.message?.includes("not found")) {
+    console.error("Not found error:", err.message);
+    res.status(404).json({ error: "NOT_FOUND", message: err.message });
+    return;
+  }
+
+  // Handle 403 Forbidden
+  if (err.message?.includes("access denied") || err.message?.includes("ORIGIN_NOT_ALLOWED")) {
+    console.error("Forbidden error:", err.message);
+    res.status(403).json({ error: "FORBIDDEN", message: err.message });
+    return;
+  }
+
+  // Default: unexpected error - log internally, return generic message
+  console.error("Unhandled error:", err.message);
+  res.status(500).json({ error: "INTERNAL_SERVER_ERROR", message: "Internal Server Error" });
 }

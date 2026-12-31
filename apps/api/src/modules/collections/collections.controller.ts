@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { Collection } from "../../database";
 import { createCollectionSchema, updateCollectionSchema } from "./collections.validation";
+import { createAuthError } from "../../modules/auth/auth.types";
 
 export async function createCollection(
   req: Request,
@@ -9,9 +10,12 @@ export async function createCollection(
 ): Promise<void> {
   try {
     const validated = createCollectionSchema.parse(req.body);
+    if (!req.user?.id) {
+      throw createAuthError(401, "INVALID_ACCESS_TOKEN", "User not authenticated");
+    }
     const collection = await Collection.create({
       ...validated,
-      userId: (req as any).user?.id,
+      userId: req.user.id,
     });
     res.status(201).json({
       data: collection,
@@ -29,11 +33,14 @@ export async function listCollections(
   next: NextFunction
 ): Promise<void> {
   try {
+    if (!req.user?.id) {
+      throw createAuthError(401, "INVALID_ACCESS_TOKEN", "User not authenticated");
+    }
     const page = parseInt(req.query.page as string) || 1;
     const limit = parseInt(req.query.limit as string) || 10;
     const skip = (page - 1) * limit;
 
-    const filter: any = { userId: (req as any).user?.id };
+    const filter: any = { userId: req.user.id };
     if (req.query.parentId) {
       filter.parentId = req.query.parentId as string;
     }
@@ -71,9 +78,12 @@ export async function getCollection(
   next: NextFunction
 ): Promise<void> {
   try {
+    if (!req.user?.id) {
+      throw createAuthError(401, "INVALID_ACCESS_TOKEN", "User not authenticated");
+    }
     const collection = await Collection.findOne({
       _id: req.params.id,
-      userId: (req as any).user?.id,
+      userId: req.user.id,
     }).lean();
 
     if (!collection) {
@@ -95,12 +105,15 @@ export async function updateCollection(
   next: NextFunction
 ): Promise<void> {
   try {
+    if (!req.user?.id) {
+      throw createAuthError(401, "INVALID_ACCESS_TOKEN", "User not authenticated");
+    }
     const validated = updateCollectionSchema.parse(req.body);
 
     const collection = await Collection.findOneAndUpdate(
       {
         _id: req.params.id,
-        userId: (req as any).user?.id,
+        userId: req.user.id,
       },
       { ...validated, updatedAt: new Date() },
       { new: true, runValidators: true }
@@ -125,9 +138,12 @@ export async function deleteCollection(
   next: NextFunction
 ): Promise<void> {
   try {
+    if (!req.user?.id) {
+      throw createAuthError(401, "INVALID_ACCESS_TOKEN", "User not authenticated");
+    }
     const collection = await Collection.findOneAndDelete({
       _id: req.params.id,
-      userId: (req as any).user?.id,
+      userId: req.user.id,
     }).lean();
 
     if (!collection) {

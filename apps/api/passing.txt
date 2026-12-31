@@ -1,0 +1,150 @@
+﻿pnpm.exe : $ vitest run
+At C:\Users\SACHIN KUSHWAHA\AppData\Roaming\npm\pnpm.ps1:14 char:3
++   & "$basedir/node_modules/pnpm/pnpm.exe"   $args
++   ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ($ vitest run:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+▲ [WARNING] Duplicate key "noUnusedLocals" in object literal [duplicate-object-key]
+
+    ../../tsconfig.base.json:11:4:
+      11 │     "noUnusedLocals": true,
+         ╵     ~~~~~~~~~~~~~~~~
+
+  The original key "noUnusedLocals" is here:
+
+    ../../tsconfig.base.json:8:4:
+      8 │     "noUnusedLocals": true,
+        ╵     ~~~~~~~~~~~~~~~~
+
+
+[1m[46m RUN [49m[22m [36mv3.2.7 [39m[90mD:/new/apps/api[39m
+
+[90mstdout[2m | src/database/__tests__/purgeat-backfill.test.ts[2m > [22m[2mSession purgeAt lifecycle — Stage 2
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59054/?replicaSet=testset
+
+[90mstdout[2m | src/database/__tests__/purgeat-backfill.test.ts[2m > [22m[2mSession purgeAt lifecycle — Stage 2
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/database/__tests__/purgeat-backfill.test.ts[2m > [22m[2mSession purgeAt lifecycle — Stage 2
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/database/__tests__/purgeat-backfill.test.ts[2m > [22m[2mSession purgeAt lifecycle — Stage 2
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/database/__tests__/purgeat-backfill.test.ts [2m([22m[2m21 tests[22m[2m)[22m[33m 13129[2mms[22m[39m
+[90mstdout[2m | src/database/__tests__/User.test.ts[2m > [22m[2mUser Model
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59078/?replicaSet=testset
+
+[90mstdout[2m | src/database/__tests__/User.test.ts[2m > [22m[2mUser Model
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/database/__tests__/User.test.ts[2m > [22m[2mUser Model
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/database/__tests__/User.test.ts[2m > [22m[2mUser Model
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/database/__tests__/User.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 2271[2mms[22m[39m
+[90mstdout[2m | src/database/__tests__/SyncEvent.test.ts[2m > [22m[2mSyncEvent Model
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59096/?replicaSet=testset
+
+[90mstdout[2m | src/database/__tests__/SyncEvent.test.ts[2m > [22m[2mSyncEvent Model
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/database/__tests__/SyncEvent.test.ts[2m > [22m[2mSyncEvent Model
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/database/__tests__/SyncEvent.test.ts[2m > [22m[2mSyncEvent Model
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/database/__tests__/SyncEvent.test.ts [2m([22m[2m8 tests[22m[2m)[22m[33m 2284[2mms[22m[39m
+[90mstdout[2m | src/database/__tests__/Integration.test.ts[2m > [22m[2mIntegration Model
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59114/?replicaSet=testset
+
+[90mstdout[2m | src/database/__tests__/Integration.test.ts[2m > [22m[2mIntegration Model
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/database/__tests__/Integration.test.ts[2m > [22m[2mIntegration Model
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/database/__tests__/Integration.test.ts[2m > [22m[2mIntegration Model
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/database/__tests__/Integration.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 4010[2mms[22m[39m
+[90mstdout[2m | src/database/__tests__/Collection.test.ts[2m > [22m[2mCollection Model
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59133/?replicaSet=testset
+
+[90mstdout[2m | src/database/__tests__/Collection.test.ts[2m > [22m[2mCollection Model
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/database/__tests__/Collection.test.ts[2m > [22m[2mCollection Model
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/database/__tests__/Collection.test.ts[2m > [22m[2mCollection Model
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/database/__tests__/Collection.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 2093[2mms[22m[39m
+[90mstdout[2m | src/database/__tests__/SavedItem.test.ts[2m > [22m[2mSavedItem Model
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59152/?replicaSet=testset
+
+[90mstdout[2m | src/database/__tests__/SavedItem.test.ts[2m > [22m[2mSavedItem Model
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/database/__tests__/SavedItem.test.ts[2m > [22m[2mSavedItem Model
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/database/__tests__/SavedItem.test.ts[2m > [22m[2mSavedItem Model
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/database/__tests__/SavedItem.test.ts [2m([22m[2m10 tests[22m[2m)[22m[33m 1834[2mms[22m[39m
+[90mstdout[2m | src/database/__tests__/RefreshTokenRecovery.test.ts[2m > [22m[2mRefreshTokenRecovery Model
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59171/?replicaSet=testset
+
+[90mstdout[2m | src/database/__tests__/RefreshTokenRecovery.test.ts[2m > [22m[2mRefreshTokenRecovery Model
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/database/__tests__/RefreshTokenRecovery.test.ts[2m > [22m[2mRefreshTokenRecovery Model
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/database/__tests__/RefreshTokenRecovery.test.ts[2m > [22m[2mRefreshTokenRecovery Model
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/database/__tests__/RefreshTokenRecovery.test.ts [2m([22m[2m4 tests[22m[2m)[22m[33m 1825[2mms[22m[39m
+[90mstdout[2m | src/database/__tests__/Session.test.ts[2m > [22m[2mSession Model
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59189/?replicaSet=testset
+
+[90mstdout[2m | src/database/__tests__/Session.test.ts[2m > [22m[2mSession Model
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/database/__tests__/Session.test.ts[2m > [22m[2mSession Model
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/database/__tests__/Session.test.ts[2m > [22m[2mSession Model
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/database/__tests__/Session.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 1774[2mms[22m[39m
+[90mstdout[2m | src/modules/auth/__tests__/refresh-token.test.ts[2m > [22m[2mRefresh Token Service
+[22m[39m[Database] Connecting to mongodb://127.0.0.1:59208/?replicaSet=testset
+
+[90mstdout[2m | src/modules/auth/__tests__/refresh-token.test.ts[2m > [22m[2mRefresh Token Service
+[22m[39m[Database] Connection established
+
+[90mstdout[2m | src/modules/auth/__tests__/refresh-token.test.ts[2m > [22m[2mRefresh Token Service
+[22m[39m[Database] Disconnected
+
+[90mstdout[2m | src/modules/auth/__tests__/refresh-token.test.ts[2m > [22m[2mRefresh Token Service
+[22m[39m[Database] Connection closed gracefully
+
+ [32m✓[39m src/modules/auth/__tests__/refresh-token.test.ts [2m([22m[2m7 tests[22m[2m)[22m[33m 5279[2mms[22m[39m
+   [33m[2m✓[22m[39m Refresh Token Service[2m > [22mshould rotate refresh token A -> B [33m 371[2mms[22m[39m
+   [33m[2m✓[22m[39m Refresh Token Service[2m > [22mshould handle concurrent refresh requests with idempotent recovery [33m 318[2mms[22m[39m
+   [33m[2m✓[22m[39m Refresh Token Service[2m > [22mshould handle chain walking: A -> B -> C, retry with A [33m 403[2mms[22m[39m
+ [32m✓[39m src/modules/auth/__tests__/password.test.ts [2m([22m[2m6 tests[22m[2m)[22m[33m 641[2mms[22m[39m
+ [32m✓[39m src/modules/auth/__tests__/token.test.ts [2m([22m[2m4 tests[22m[2m)[22m[32m 250[2mms[22m[39m
+
+[2m Test Files [22m [1m[32m11 passed[39m[22m[90m (11)[39m
+[2m      Tests [22m [1m[32m90 passed[39m[22m[90m (90)[39m
+[2m   Start at [22m 13:16:18
+[2m   Duration [22m 61.45s[2m (transform 654ms, setup 15.71s, collect 1.56s, tests 35.39s, environment 4ms, prepare 3.14s)[22m
+
