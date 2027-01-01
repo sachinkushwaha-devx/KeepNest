@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { createAuthError } from "../modules/auth/auth.types";
+import { Types } from "mongoose";
 
 export interface AuthError extends Error {
   statusCode: number;
@@ -23,7 +24,11 @@ export function errorHandler(
   _next: NextFunction
 ): void {
   // Handle auth errors from createAuthError
-  if (err instanceof createAuthError) {
+    if (
+      (err as any).statusCode !== undefined &&
+      typeof (err as any).statusCode === "number" &&
+      (err as any).code !== undefined
+    ) {
     const authErr = err as AuthError;
     console.error(`Error [${authErr.code ?? "UNKNOWN"}]:`, err.message);
     res.status(authErr.statusCode).json({ error: authErr.code, message: authErr.message });
@@ -36,6 +41,16 @@ export function errorHandler(
     res.status(400).json({ error: "VALIDATION_ERROR", message: "Invalid input" });
     return;
   }
+
+    // Handle Mongoose ValidationError
+    if (err.name === "ValidationError") {
+      console.error("Validation error:", err.message);
+      const zodErr = new Error("Validation failed") as z.ZodError;
+      zodErr.name = "ZodError";
+      zodErr.issues = (err as any).issues || [{ path: "", message: err.message }];
+      res.status(400).json({ error: "VALIDATION_ERROR", message: "Invalid input" });
+      return;
+    }
 
   // Handle generic auth errors (missing/invalid token)
   if (err.message?.includes("No access token") || err.message?.includes("Invalid access token")) {

@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { MongoMemoryReplSet } from "mongodb-memory-server";
+import { MongoMemoryServer } from "mongodb-memory-server";
 import mongoose from "mongoose";
 import { User } from "../models/User";
 import { Collection } from "../models/Collection";
@@ -29,15 +29,15 @@ async function createIndexes(model: any, indexDefs: { key: any; options: any; na
   }
 }
 
-let mongoReplSet: MongoMemoryReplSet | null = null;
+let mongoServer: MongoMemoryServer | null = null;
 let mongooseConnection: mongoose.Mongoose | null = null;
 let isConnecting = false;
 let isConnected = false;
 export async function setupDatabase(): Promise<void> {
-  if (!mongoReplSet) { mongoReplSet = new MongoMemoryReplSet(); await mongoReplSet.start(); }
-  const uri = mongoReplSet.getUri(); if (isConnected && mongooseConnection) return; if (isConnecting) { while (isConnecting) await new Promise(r => setTimeout(r, 100)); if (isConnected && mongooseConnection) return; throw new Error("Database connection failed"); }
+  if (!mongoServer) { mongoServer = new MongoMemoryServer(); await mongoServer.start(); }
+  const uri = mongoServer.getUri(); if (isConnected && mongooseConnection) return; if (isConnecting) { while (isConnecting) await new Promise(r => setTimeout(r, 100)); if (isConnected && mongooseConnection) return; throw new Error("Database connection failed"); }
   isConnecting = true; try { const maskedUri = uri.replace(/([^:]+):([^@]+)@/, "/***:***@"); console.log(`[Database] Connecting to ${maskedUri}`); mongooseConnection = await mongoose.connect(uri, { autoIndex: false, serverSelectionTimeoutMS: 5000, socketTimeoutMS: 45000, family: 4 }); isConnected = true; isConnecting = false; const db = mongooseConnection.connection; db.on("connected", () => console.log(`[Database] Connected to ${maskedUri}`)); db.on("error", (err: Error) => console.error("[Database] Connection error:", err.message)); db.on("disconnected", () => { isConnected = false; mongooseConnection = null; console.log("[Database] Disconnected"); }); db.on("reconnected", () => { isConnected = true; console.log(`[Database] Reconnected to ${maskedUri}`); }); console.log("[Database] Connection established"); await Promise.all([ createIndexes(User, USER_INDEXES), createIndexes(Collection, COLLECTION_INDEXES), createIndexes(SavedItem, SAVEDITEM_INDEXES), createIndexes(Integration, INTEGRATION_INDEXES), createIndexes(SyncEvent, SYNCEVENT_INDEXES), createIndexes(Session, SESSION_INDEXES), createIndexes(RefreshTokenRecovery, REFRECOVERY_INDEXES) ]); } catch (err) { isConnecting = false; isConnected = false; console.error("[Database] Failed to connect:", err instanceof Error ? err.message : err); throw err; }
 }
 export async function teardownDatabase(): Promise<void> { if (!isConnected || !mongooseConnection) return; try { await mongooseConnection.connection.dropDatabase().catch(() => {}); await mongooseConnection.connection.close().catch(() => {}); isConnected = false; mongooseConnection = null; console.log("[Database] Connection closed gracefully"); } catch (err) { console.error("[Database] Error during disconnection:", err instanceof Error ? err.message : err); throw err; } }
-export async function stopReplicaSet(): Promise<void> { if (mongoReplSet) { await mongoReplSet.stop(); mongoReplSet = null; } if (mongooseConnection) { await mongooseConnection.connection.close().catch(() => {}); mongooseConnection = null; } }
+export async function stopReplicaSet(): Promise<void> { if (mongoServer) { await mongoServer.stop(); mongoServer = null; } if (mongooseConnection) { await mongooseConnection.connection.close().catch(() => {}); mongooseConnection = null; } }
 export async function clearDatabase(): Promise<void> { if (mongoose.connection.readyState !== 0) { const collections = mongoose.connection.collections; for (const key of Object.keys(collections)) { await collections[key].deleteMany({}); } } }
