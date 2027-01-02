@@ -1,6 +1,8 @@
 import { z } from "zod";
 import { Types } from "mongoose";
 
+export { z } from "zod";
+
 export const createSavedItemSchema = z.object({
   title: z.string().min(1, "Title is required").max(200, "Title too long"),
   description: z.string().max(1000, "Description too long").optional(),

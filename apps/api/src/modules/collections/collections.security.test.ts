@@ -389,7 +389,7 @@ describe("Security: Cross-User Collections Isolation", () => {
           userId: userAId,
           name: "User A's Collection",
         });
-        const created = await SavedItem.create({
+            const _created = await SavedItem.create({
           userId: userAId,
           title: "User A's Item",
           originalUrl: "https://example.com/a",
@@ -406,7 +406,7 @@ describe("Security: Cross-User Collections Isolation", () => {
 
     it("User A can retrieve their own saved item", async () => {
       const app = await import("../../app").then(m => m.createApp());
-      const created = await SavedItem.create({
+      const _created = await SavedItem.create({
         userId: userAId,
         title: "User A's Item",
         originalUrl: "https://example.com/a",
@@ -415,14 +415,14 @@ describe("Security: Cross-User Collections Isolation", () => {
         actionType: "save",
       });
       await request(app)
-        .get(`/api/v1/saved-items/${created._id}`)
+        .get(`/api/v1/saved-items/${_created._id}`)
         .set(authHeaders(userAToken))
         .expect(200);
     });
 
     it("User A can update their own saved item", async () => {
       const app = await import("../../app").then(m => m.createApp());
-      const created = await SavedItem.create({
+      const _created = await SavedItem.create({
         userId: userAId,
         title: "User A's Item",
         originalUrl: "https://example.com/a",
@@ -431,7 +431,7 @@ describe("Security: Cross-User Collections Isolation", () => {
         actionType: "save",
       });
       await request(app)
-        .patch(`/api/v1/saved-items/${created._id}`)
+        .patch(`/api/v1/saved-items/${_created._id}`)
         .set(authHeaders(userAToken))
         .send({ title: "Updated Title" })
         .expect(200);
@@ -439,7 +439,7 @@ describe("Security: Cross-User Collections Isolation", () => {
 
     it("User A can delete their own saved item", async () => {
       const app = await import("../../app").then(m => m.createApp());
-      const created = await SavedItem.create({
+      const _created = await SavedItem.create({
         userId: userAId,
         title: "User A's Item",
         originalUrl: "https://example.com/a",
@@ -448,7 +448,7 @@ describe("Security: Cross-User Collections Isolation", () => {
         actionType: "save",
       });
       await request(app)
-        .delete(`/api/v1/saved-items/${created._id}`)
+        .delete(`/api/v1/saved-items/${_created._id}`)
         .set(authHeaders(userAToken))
         .expect(200);
     });

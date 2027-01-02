@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from "express";
 import { Collection, SavedItem } from "../../database";
-import { createSavedItemSchema, z } from "./saved-items.validation";
+import { createSavedItemSchema, updateSavedItemSchema, z } from "./saved-items.validation";
 import { createAuthError } from "../../modules/auth/auth.types";
 
 export async function createSavedItem(
@@ -37,9 +37,9 @@ export async function createSavedItem(
     const err: Error = error instanceof Error ? error : new Error(error.message);
     // Convert Mongoose validation errors to Zod errors for consistent handling
     if (error.name === "ValidationError") {
-      const zodErr = new Error("Validation failed");
+          const zodErr = new Error("Validation failed");
       zodErr.name = "ZodError";
-      zodErr.issues = (err as any).issues || [{ path: "", message: err.message }];
+          (zodErr as any).issues = (err as any).issues || [{ path: "", message: err.message }];
       throw zodErr;
     }
     next(err);
